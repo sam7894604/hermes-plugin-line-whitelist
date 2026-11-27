@@ -4,6 +4,8 @@
 
 > **English** · [繁體中文 (Traditional Chinese)](./README_zh-TW.md)
 
+> ⚠️ **Notice**: This standalone repository is preserved for reference. Active development of the LINE whitelist plugin, dashboard, and adapter overrides has been migrated and unified into [**`sam7894604/hermes-fork-plugins`**](https://github.com/sam7894604/hermes-fork-plugins).
+
 A **whitelist / authorization subsystem** for the [Hermes](https://github.com/NousResearch/hermes-agent) **LINE adapter**. It turns the LINE bot from "anyone who finds it can talk to it" into a managed, admin-approved allow-list — with per-scope (DM / group / room) isolation, `@mention` gating, a polite English rejection for unauthorized sources, deduped admin notifications, passive group-context recording, media retention control, and quote-reply awareness. It ships with a **Dashboard CRUD plugin** and an **agent-mediated approval tool**.
 
 Driving use-case: a travel group where everyone posts expenses all day, the bot stays quiet and just *observes*, and at night the admin `@`s it once — "settle up" — and it has the whole day's context, including messages from people who aren't individually authorized.

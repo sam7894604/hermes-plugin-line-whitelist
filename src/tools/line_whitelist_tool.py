@@ -219,6 +219,16 @@ def line_whitelist(
     """
     del task_id  # kept for handler-signature compatibility
 
+    # Never self-approve access-control changes from a delegated subagent. The static
+    # DELEGATE_BLOCKED_TOOLS list cannot name a plugin tool, so the refusal lives here:
+    # the child may see the tool in its schema but every call is rejected.
+    from agent.delegation_context import is_delegated_child_process_context
+    if is_delegated_child_process_context():
+        return tool_error(
+            "line_whitelist is not available to delegated subagents; ask the parent agent.",
+            success=False,
+        )
+
     normalized = (action or "").strip().lower()
     if normalized not in _VALID_ACTIONS:
         return tool_error(

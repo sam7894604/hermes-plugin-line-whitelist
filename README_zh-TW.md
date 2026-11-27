@@ -4,6 +4,8 @@
 
 > [English](./README.md) · **繁體中文 (Traditional Chinese)**
 
+> ⚠️ **通知**：本獨立倉庫保留供歷史對照與獨立參考。LINE 白名單插件、Dashboard 與 Adapter 覆寫之後續維護與最新開發已全面遷移並整合至 Monorepo：[**`sam7894604/hermes-fork-plugins`**](https://github.com/sam7894604/hermes-fork-plugins)。
+
 給 [Hermes](https://github.com/NousResearch/hermes-agent) **LINE adapter** 的**白名單／授權子系統**。把 LINE bot 從「誰找到都能用」變成受管、管理員核准的白名單——含 **scope 隔離**（DM／群組／房間各自獨立）、`@mention` gating、對未授權來源的英文婉拒、去重的管理員通知、被動群組脈絡記錄、媒體保留控制、引用回覆感知。附一個 **Dashboard CRUD 插件** 與一個 **agent 中介核准工具**。
 
 驅動情境：一個旅遊群，大家整天把消費 po 進來，bot 平常不出聲、只**被動記錄**；晚上管理員 `@` 它一次「幫大家結算」，它就有整天的完整脈絡——包含那些沒被個別授權的旅伴的訊息。

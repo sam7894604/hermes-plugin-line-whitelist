@@ -1,12 +1,13 @@
 """Tests for the LINE whitelist dashboard plugin backend
-(plugins/platforms/line/dashboard/plugin_api.py).
+(fork-plugins/line-whitelist/dashboard/plugin_api.py).
 
 The plugin mounts as /api/plugins/line-whitelist/ inside the dashboard's
 FastAPI app; here we attach its router to a bare FastAPI instance so we can
 test the REST surface in isolation.
 
 The Phase-1 ``WhitelistStore`` may not exist in this worktree, so we inject a
-fake ``plugins.platforms.line.whitelist_store`` module into ``sys.modules``.
+fake ``hermes_plugins.platforms__line.whitelist_store`` module (the
+name the LINE override plugin gets in a gateway process) into ``sys.modules``.
 The plugin imports the store lazily inside its handlers, so the fake is what
 gets used.
 """
@@ -64,13 +65,13 @@ class _FakeStore:
     # WhitelistStore() the handler constructs shares the same state per test.
     _settings = {
         "requires_mention": True,
-        "unauthorized_notify": "telegram:521703862",
+        "unauthorized_notify": "telegram:123456789",
         "retention_days": 3,
         "observe_unmentioned": True,
         "allow_all_users": False,
         "media": {"keep_types": ["image", "file"], "drop_types": ["video", "audio"]},
     }
-    _card_admins = {"line": ["Uadmin"], "telegram": ["521703862"], "discord": []}
+    _card_admins = {"line": ["Uadmin"], "telegram": ["123456789"], "discord": []}
     set_setting_calls = []
     set_card_admins_calls = []
 
@@ -88,13 +89,13 @@ class _FakeStore:
         cls.ignored_calls = []
         cls._settings = {
             "requires_mention": True,
-            "unauthorized_notify": "telegram:521703862",
+            "unauthorized_notify": "telegram:123456789",
             "retention_days": 3,
             "observe_unmentioned": True,
             "allow_all_users": False,
             "media": {"keep_types": ["image", "file"], "drop_types": ["video", "audio"]},
         }
-        cls._card_admins = {"line": ["Uadmin"], "telegram": ["521703862"], "discord": []}
+        cls._card_admins = {"line": ["Uadmin"], "telegram": ["123456789"], "discord": []}
         cls.set_setting_calls = []
         cls.set_card_admins_calls = []
 
@@ -170,19 +171,19 @@ class _FakeStore:
 def fake_store(monkeypatch):
     """Install a fake whitelist_store module and reset its state each test."""
     _FakeStore.reset()
-    mod = types.ModuleType("plugins.platforms.line.whitelist_store")
+    mod = types.ModuleType("hermes_plugins.platforms__line.whitelist_store")
     mod.WhitelistStore = _FakeStore
     mod.WhitelistError = _FakeWhitelistError
     monkeypatch.setitem(
-        sys.modules, "plugins.platforms.line.whitelist_store", mod,
+        sys.modules, "hermes_plugins.platforms__line.whitelist_store", mod,
     )
     yield
 
 
 def _load_plugin_router():
-    repo_root = Path(__file__).resolve().parents[1]
+    repo_root = Path(__file__).resolve().parents[2]
     plugin_file = (
-        repo_root / "src" / "plugins" / "platforms" / "line" / "dashboard" / "plugin_api.py"
+        repo_root / "fork-plugins" / "line-whitelist" / "dashboard" / "plugin_api.py"
     )
     assert plugin_file.exists(), f"plugin file missing: {plugin_file}"
     spec = importlib.util.spec_from_file_location(
@@ -457,7 +458,7 @@ def test_settings_get_shape(client, monkeypatch):
     r = client.get(f"{API}/settings")
     assert r.status_code == 200, r.text
     body = r.json()
-    assert set(body.keys()) == {"settings", "card_admins", "env", "schema"}
+    assert set(body.keys()) == {"settings", "admins", "card_admins", "env", "suggestions", "schema"}
 
     # settings mirror the store
     s = body["settings"]
@@ -466,7 +467,7 @@ def test_settings_get_shape(client, monkeypatch):
     assert s["media"]["keep_types"] == ["image", "file"]
 
     # card_admins per platform
-    assert body["card_admins"]["telegram"] == ["521703862"]
+    assert body["card_admins"]["telegram"] == ["123456789"]
 
     # env: counts only, LINE_ALLOW_ALL_USERS literal value
     env = body["env"]
@@ -676,3 +677,22 @@ def test_resolve_success_and_cache(client, monkeypatch):
     r2 = client.get(f"{API}/resolve", params={"type": "user", "id": "Ualice"})
     assert r2.json()["cached"] is True
     assert calls["n"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Discovery: the dashboard ships as a bundled plugin dir upstream's scanner already covers
+# ---------------------------------------------------------------------------
+
+def test_line_whitelist_dashboard_is_discovered_as_a_user_plugin(tmp_path, monkeypatch):
+    import shutil
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    src = Path(__file__).resolve().parents[2] / "fork-plugins" / "line-whitelist"
+    shutil.copytree(src, tmp_path / "plugins" / "line-whitelist")
+    from hermes_cli.web_server_dashboard import _discover_dashboard_plugins
+
+    found = [p for p in _discover_dashboard_plugins() if p.get("name") == "line-whitelist"]
+    assert len(found) == 1, found
+    entry = found[0]
+    assert entry.get("source") == "user"
+    assert entry["has_api"] and (Path(entry["_dir"]) / "plugin_api.py").is_file()

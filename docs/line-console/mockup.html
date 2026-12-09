@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LINE 授權主控台設計稿</title>
+<meta name="claude:search" content="可點擊的 Web console 介面設計稿，用來管理 LINE 機器人的授權白名單。左側導覽切換待處理、群組與聊天室、私訊、已忽略、授權紀錄與設定，卡片可核准或拒絕並即時更新紀錄。頁面下方附設計說明與和現行實作的差異表。類似後台管理介面或 SaaS 設定頁的線框稿。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a shipped admin console, calm and dense, decisions first
+   IDEA the bot's own operations desk: an inbox of things to sign, a register of chats, a ledger
+   PICTURE the console itself, full width at the top, opening on the inbox with live expiry clocks
+   COLOUR white ground, deep ink sidebar, LINE green for go, amber for time, red for stop
+   TYPE Noto Sans TC 900 titles, 400/500 text
+   LAYOUT laptop: sidebar + main + drawer; 720px: top tab row; phone: stacked cards, drawer full screen */
+:root{color-scheme:light dark;--bg:light-dark(#eef1ef,#0b0f0d);--card:light-dark(#fff,#151b18);--ink:light-dark(#0e1512,#e8eeea);--mute:light-dark(#5b6762,#93a19a);--line:light-dark(#dde3df,#26302b);--side:light-dark(#0f1f17,#070c09);--sideink:#d6e6dc;--g:#06c755;--gd:light-dark(#058a3c,#3fdc82);--gs:light-dark(#e3f8ec,#0f2a1b);--amb:light-dark(#b25e00,#ffb44a);--ambs:light-dark(#fff2de,#2e2210);--red:light-dark(#c8231c,#ff7a72);--reds:light-dark(#fde7e5,#331513);--blue:light-dark(#1f5fd1,#7fa8ff)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.55 "Noto Sans TC",system-ui,sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--g);outline-offset:2px}
+.top{padding:24px max(4vw,16px) 12px;max-width:1320px;margin:auto}
+.top h1{font-size:clamp(26px,3.6vw,40px);line-height:1.08;letter-spacing:-.02em;margin:0 0 6px;font-weight:900;text-wrap:balance}
+.top p{margin:0;color:var(--mute);max-width:72ch}
+.app{max-width:1320px;margin:12px auto 0;display:grid;grid-template-columns:232px minmax(0,1fr);min-height:720px;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:0 1px 0 var(--line)}
+.wrap{padding:0 max(4vw,16px)}
+nav{background:var(--side);color:var(--sideink);padding:18px 12px;display:flex;flex-direction:column;gap:2px}
+.brand{display:flex;gap:10px;align-items:center;padding:4px 10px 18px;font-weight:700}
+.brand i{width:28px;height:28px;border-radius:8px;background:var(--g);display:grid;place-items:center;font-style:normal;color:#fff;font-weight:900;font-size:13px}
+.brand small{display:block;font-weight:400;opacity:.7;font-size:12px}
+nav a{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:9px;color:inherit;text-decoration:none;min-height:42px}
+nav a:hover{background:#ffffff14}
+nav a[aria-current=page]{background:#ffffff1f;color:#fff;font-weight:700}
+nav a b{margin-left:auto;background:var(--g);color:#04210f;border-radius:99px;padding:0 8px;font-size:12px;line-height:20px}
+nav a b.amb{background:#ffb44a}
+nav .sep{height:1px;background:#ffffff1a;margin:10px 8px}
+nav .who{margin-top:auto;font-size:12px;opacity:.75;padding:10px 12px}
+main{padding:22px clamp(16px,2.4vw,32px) 32px;position:relative}
+.hd{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;justify-content:space-between;margin-bottom:16px}
+.hd h2{margin:0;font-size:24px;letter-spacing:-.01em;font-weight:900}
+.hd p{margin:2px 0 0;color:var(--mute);font-size:14px}
+.chan{display:flex;flex-wrap:wrap;gap:6px;font-size:13px}
+.pill{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:99px;padding:2px 10px;white-space:nowrap;font-size:13px}
+.pill.on::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--g)}
+.pill.off{color:var(--mute);text-decoration:line-through}
+h3{font-size:15px;margin:22px 0 10px;display:flex;gap:8px;align-items:center}
+h3 .n{color:var(--mute);font-weight:400}
+.req{border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 16px;margin-bottom:10px;background:var(--card)}
+.req.warn{border-color:color-mix(in srgb,var(--amb) 45%,var(--line))}
+.req .t{font-weight:700;font-size:16px}
+.meta{display:flex;flex-wrap:wrap;gap:6px 12px;color:var(--mute);font-size:13px}
+.tag{display:inline-block;border-radius:6px;padding:0 7px;font-size:12px;line-height:20px;font-weight:500;white-space:nowrap}
+.tag.g{background:var(--gs);color:var(--gd)}
+.tag.a{background:var(--ambs);color:var(--amb)}
+.tag.r{background:var(--reds);color:var(--red)}
+.tag.n{background:color-mix(in srgb,var(--mute) 14%,transparent);color:var(--mute)}
+.diff{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) 24px minmax(0,1fr);gap:8px;align-items:stretch;font-size:13px}
+.diff>div{border-radius:8px;padding:8px 10px;background:color-mix(in srgb,var(--mute) 8%,transparent)}
+.diff>div.after{background:var(--gs)}
+.diff>span{display:grid;place-items:center;color:var(--mute)}
+.diff em{font-style:normal;color:var(--mute);display:block;font-size:12px}
+.note{grid-column:1/-1;font-size:13px;border-left:3px solid var(--amb);padding:4px 10px;background:var(--ambs);border-radius:0 6px 6px 0}
+.acts{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;justify-content:flex-end}
+.clock{font-variant-numeric:tabular-nums;font-size:13px;color:var(--amb);white-space:nowrap;text-align:right;grid-column:2}
+.btn{border:1px solid var(--line);background:var(--card);border-radius:9px;padding:0 14px;min-height:38px;font-weight:500;white-space:nowrap}
+.btn:hover{border-color:var(--mute)}
+.btn.ok{background:var(--g);border-color:var(--g);color:#04210f;font-weight:700}
+.btn.no{color:var(--red)}
+.btn.sm{min-height:32px;padding:0 10px;font-size:13px}
+.btn.link{border:0;background:none;color:var(--blue);padding:0 4px}
+.empty{border:1px dashed var(--line);border-radius:12px;padding:22px;text-align:center;color:var(--mute)}
+.tbl{width:100%;border-collapse:collapse;font-size:14px}
+.tbl th{text-align:left;font-weight:500;color:var(--mute);font-size:13px;border-bottom:1px solid var(--line);padding:8px}
+.tbl td{border-bottom:1px solid var(--line);padding:10px 8px;vertical-align:middle}
+.tbl tr.click{cursor:pointer}
+.tbl tr.click:hover td{background:color-mix(in srgb,var(--g) 6%,transparent)}
+.nm{font-weight:700}
+.id{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--mute);overflow-wrap:anywhere}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+.tools input,.tools select{border:1px solid var(--line);background:var(--card);border-radius:9px;min-height:38px;padding:0 10px;font-size:16px}
+.tools input{flex:1 1 220px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.seg button{border:0;background:none;padding:0 12px;min-height:36px}
+.seg button[aria-pressed=true]{background:var(--gs);color:var(--gd);font-weight:700}
+.drawer{position:absolute;top:0;right:0;bottom:0;width:min(440px,100%);background:var(--card);border-left:1px solid var(--line);box-shadow:-12px 0 32px #0000001f;padding:20px;overflow:auto;transform:translateX(105%);transition:transform .22s ease;z-index:5}
+.drawer.open{transform:none}
+.drawer h4{margin:0;font-size:20px}
+.field{display:grid;gap:4px;margin:12px 0}
+.field label{font-size:13px;color:var(--mute)}
+.field input,.field textarea,.field select{border:1px solid var(--line);background:var(--card);border-radius:9px;padding:8px 10px;font-size:16px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:99px;padding:2px 4px 2px 10px;font-size:13px}
+.chip button{border:0;background:none;width:24px;height:24px;border-radius:50%;color:var(--mute)}
+.chip button:hover{background:var(--reds);color:var(--red)}
+.chip.add{padding-right:10px;border-style:dashed;cursor:pointer;background:none}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.panel{border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.panel h5{margin:0 0 4px;font-size:15px}
+.panel p{margin:0 0 10px;color:var(--mute);font-size:13px}
+.chk{display:flex;align-items:center;gap:10px;min-height:40px}
+.chk input{width:18px;height:18px;accent-color:var(--g)}
+.log{list-style:none;margin:0;padding:0}
+.log li{display:grid;grid-template-columns:86px minmax(0,1fr) auto;gap:4px 14px;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}
+.log time{color:var(--mute);font-variant-numeric:tabular-nums;font-size:13px;white-space:nowrap}
+.log .day{grid-column:1/-1;font-weight:700;color:var(--mute);font-size:12px;padding-top:8px;border:0}
+.toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,140%);background:var(--ink);color:var(--bg);border-radius:10px;padding:10px 14px;display:flex;gap:14px;align-items:center;transition:transform .2s;z-index:20;max-width:calc(100% - 32px)}
+.toast.show{transform:translate(-50%,0)}
+.toast button{background:none;border:0;color:var(--g);font-weight:700}
+.doc{max-width:1320px;margin:28px auto 60px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:28px}
+.doc h2{font-size:22px;margin:0 0 10px;font-weight:900}
+.doc ol{padding-left:1.2em;margin:0}
+.doc li{margin-bottom:8px}
+.doc small{color:var(--mute)}
+.scroll{overflow-x:auto}
+.dt td,.dt th{font-size:14px}
+.sample{font-size:12px;color:var(--mute);margin-top:8px}
+@media(prefers-reduced-motion:reduce){.drawer,.toast{transition:none}}
+@media(max-width:860px){.app{grid-template-columns:minmax(0,1fr)}nav{flex-direction:row;overflow-x:auto;padding:8px;gap:4px}nav .brand,nav .sep,nav .who{display:none}nav a{flex:none;padding:8px 12px}.doc{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.req{grid-template-columns:minmax(0,1fr)}.clock{grid-column:1;text-align:left}.acts{justify-content:flex-start}.diff{grid-template-columns:minmax(0,1fr)}.diff>span{transform:rotate(90deg);height:18px}.log li{grid-template-columns:minmax(0,1fr) auto}.log time{grid-column:1/-1}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0}.stack td::before{content:attr(data-l);color:var(--mute);font-size:13px}.drawer{position:fixed;width:100%}}
+</style>
+</head>
+<body>
+<header class="top">
+<h1>LINE 授權主控台：先處理待簽的，再管名單</h1>
+<p>Hermes Dashboard「LINE 白名單」分頁的互動設計稿。左側切換頁面，卡片上的按鈕都能按，結果會寫進「授權紀錄」。設計說明與和舊版實作的差異在頁面下方。</p>
+</header>
+<div class="wrap">
+<div class="app" id="app">
+<nav aria-label="主控台">
+<div class="brand"><i>L</i><div>LINE 授權<small>Hermes Web console</small></div></div>
+<a href="#inbox" data-v="inbox">待處理 <b class="amb" id="bInbox"></b></a>
+<a href="#chats" data-v="chats">群組與聊天室 <b id="bChats"></b></a>
+<a href="#dm" data-v="dm">私訊白名單 <b id="bDm"></b></a>
+<a href="#ignored" data-v="ignored">已忽略 <b id="bIgn"></b></a>
+<div class="sep"></div>
+<a href="#audit" data-v="audit">授權紀錄（7 天）</a>
+<a href="#config" data-v="config">設定</a>
+<div class="who">以 Web console 身分操作<br>變更立即生效，並寫入紀錄</div>
+</nav>
+<main id="main"></main>
+</div>
+<p class="sample">畫面中的群組、人名與 ID 都是示意資料。</p>
+</div>
+
+<section class="wrap"><div class="doc">
+<div>
+<h2>設計說明</h2>
+<ol>
+<li><b>待處理放第一頁。</b>授權變更 24 小時就過期，所以開頁先看到要簽的東西，側欄徽章顯示數量，每張卡都有倒數。</li>
+<li><b>兩種待處理分開排。</b>「授權變更待確認」是管理員或助理已經提出、要你蓋章的；「新來源待審」是陌生人或新群組敲門。前者用 ✅/❌，後者用核准/忽略，語意不混。</li>
+<li><b>卡片直接寫「改之前 → 改之後」。</b>不用回想群組現在是什麼模式；名單會變空、或是助理工具發起的，用黃色提示條講清楚風險。</li>
+<li><b>先前授權過的群組會預覽將恢復的設定</b>（模式、成員數、@ 規則），新群組則標「從未授權過」。</li>
+<li><b>群組只保留一張表。</b>現行的「已授權清單」和「手動新增」合併，點一列打開右側抽屜，成員、模式、@ 規則、名稱備註都在裡面。被踢出的群組留在同一頁下方，按「重新核准」。</li>
+<li><b>可逆的動作不跳確認框，改給「復原」。</b>忽略、移除成員、取消忽略都在提示列提供 5 秒復原；會清掉資料的「移除授權」才要求再按一次。</li>
+<li><b>紀錄涵蓋所有管道的所有變更。</b>包含 Dashboard、Telegram 面板的直接修改，可依結果與管道篩選。</li>
+<li><b>設定把「誰能確認」放最前面。</b>Web console 那格永遠勾選且鎖住，LINE 管理員至少一位，刪到最後一位時按鈕會停用。</li>
+</ol>
+</div>
+<div>
+<h2>與舊版實作的差異</h2>
+<div class="scroll"><table class="tbl dt stack">
+<thead><tr><th>項目</th><th>現在</th><th>設計稿</th><th>需要改後端？</th></tr></thead>
+<tbody id="diffRows"></tbody>
+</table></div>
+</div>
+</div></section>
+
+<div class="toast" id="toast" role="status"><span id="toastMsg"></span><button id="toastUndo">復原</button></div>
+
+<script>
+{
+const H=3600e3,now=Date.now();
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const S={
+ channels:{line:true,telegram:true,discord:false},
+ admins:[{id:'U4f1c…a902',name:'王小明'}],
+ cardAdmins:{telegram:['512 330 871'],discord:[]},
+ requests:[
+  {id:'r41',origin:'群內指令',by:'王小明',where:'家族群',scope:'group',action:'授權 @阿姨 @表哥',before:'全員可對話',after:'指定成員：阿姨、表哥（+管理員）',exp:now+22*H+14*6e4},
+  {id:'r42',origin:'助理工具',by:'模型（與 李大華 的私訊中）',where:'私訊',scope:'dm',action:'approve_pending：林凱文',before:'未授權（待審中）',after:'私訊白名單加入 林凱文',exp:now+3*H+12*6e4,warn:'這是助理在對話中自己呼叫的工具。對話內容可能夾帶別人的文字，請確認這真的是你要的。'},
+  {id:'r43',origin:'群內指令',by:'王小明',where:'公司專案群',scope:'group',action:'取消授權 @Amy',before:'指定成員：Amy',after:'指定成員：（空）',exp:now+41*6e4,warn:'名單會變空，之後只有管理員能在群裡叫得動助理。'}
+ ],
+ pending:[
+  {id:'C9a1…77d0',kind:'group',name:'週末登山社',when:now-2*H,members:12,prev:null},
+  {id:'C31e…0b4c',kind:'group',name:'讀書會',when:now-5*H,members:9,prev:{left:'2026-11-20',mode:'指定成員 3 人',mention:'需要 @'}},
+  {id:'U77b…1e05',kind:'dm',name:'陳怡君',when:now-26*6e4,inGroups:['家族群']}
+ ],
+ chats:[
+  {id:'C1f0…e391',kind:'群組',name:'家族群',mode:'all',members:[],seen:['阿姨','表哥','媽媽','小妹','大伯'],mention:'inherit',note:'家人日常'},
+  {id:'C5b2…9a10',kind:'群組',name:'公司專案群',mode:'members',members:['Amy'],seen:['Amy','Ben','Carol','David'],mention:'on',note:''},
+  {id:'R0de…4c21',kind:'聊天室',name:'投資研究室',mode:'all',members:[],seen:['老周','Iris'],mention:'off',note:'只在被 @ 時回答'},
+  {id:'C88a…f001',kind:'群組',name:'營運通知群',mode:'all',members:[],seen:[],mention:'inherit',note:'',env:true}
+ ],
+ left:[{id:'C31e…0b4c',name:'讀書會',left:'2026-11-20',mode:'指定成員 3 人'},{id:'C70c…2b88',name:'舊同事群',left:'2026-10-02',mode:'全員'}],
+ dms:[{id:'U4f1c…a902',name:'王小明',note:'管理員',admin:true},{id:'U2a9…c310',name:'李大華',note:''},{id:'U6c0…7f52',name:'Amy',note:'公司同事'}],
+ ignored:[{id:'U0e1…ad33',kind:'私訊',name:'優惠小幫手',at:'12/02'},{id:'C4d7…91aa',kind:'群組',name:'抽獎互助群',at:'11/28'}],
+ audit:[
+  {t:now-50*6e4,what:'新增私訊白名單 Amy',origin:'Web console',ch:'直接變更',res:'done'},
+  {t:now-6*H,what:'公司專案群 改成指定成員：Amy',origin:'群內指令（王小明）',ch:'LINE 私訊確認',res:'ok'},
+  {t:now-27*H,what:'私訊白名單加入 優惠小幫手',origin:'助理工具',ch:'Telegram 拒絕',res:'no'},
+  {t:now-30*H,what:'忽略 優惠小幫手',origin:'Telegram 面板',ch:'直接變更',res:'done'},
+  {t:now-3*24*H,what:'授權本群：投資研究室',origin:'群內指令（王小明）',ch:'無人處理',res:'exp'},
+  {t:now-4*24*H,what:'機器人被移出 讀書會（保留原設定）',origin:'LINE 事件',ch:'自動',res:'sys'},
+  {t:now-6*24*H,what:'投資研究室 @ 規則改為「不需 @」',origin:'Web console',ch:'直接變更',res:'done'}
+ ]
+};
+const RES={ok:['已確認','g'],no:['已拒絕','r'],exp:['已過期','n'],done:['直接變更','g'],sys:['系統','n']};
+const main=document.getElementById('main');
+let view='inbox',open=null,filt={q:'',res:'all'},undoFn=null,tt=0;
+const fmtLeft=ms=>{if(ms<=0)return'已過期';const h=Math.floor(ms/H),m=Math.floor(ms%H/6e4);return(h?h+' 小時 ':'')+m+' 分後過期'};
+const ago=t=>{const m=Math.round((now-t)/6e4);return m<60?m+' 分鐘前':Math.round(m/60)+' 小時前'};
+const hm=t=>new Date(t).toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit',hour12:false});
+const day=t=>{const d=new Date(t);return(d.getMonth()+1)+'/'+d.getDate()};
+function log(what,origin,ch,res){S.audit.unshift({t:Date.now(),what,origin,ch,res})}
+function toast(msg,undo){document.getElementById('toastMsg').textContent=msg;undoFn=undo||null;document.getElementById('toastUndo').hidden=!undo;const el=document.getElementById('toast');el.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>el.classList.remove('show'),5000)}
+document.getElementById('toastUndo').onclick=()=>{if(undoFn){undoFn();undoFn=null;render()}document.getElementById('toast').classList.remove('show')};
+const chanPills=()=>'<div class="chan"><span class="pill on">Web console</span>'+[['line','LINE 私訊'],['telegram','Telegram'],['discord','Discord']].map(([k,l])=>`<span class="pill ${S.channels[k]?'on':'off'}">${l}</span>`).join('')+'</div>';
+const modeTag=c=>c.mode==='all'?'<span class="tag g">全員</span>':`<span class="tag a">指定成員 ${c.members.length}</span>`;
+const mTag=m=>({inherit:'跟隨全域（需 @）',on:'需要 @',off:'不需 @'})[m];
+
+const V={
+inbox(){
+ const r=S.requests.map(q=>`<div class="req${q.warn?' warn':''}">
+  <div><div class="t">${esc(q.where)}：${esc(q.action)}</div>
+  <div class="meta"><span class="tag ${q.origin==='助理工具'?'a':'g'}">${esc(q.origin)}</span><span>提出者 ${esc(q.by)}</span><span>#${esc(q.id)}</span><span>卡片已送到 ${['LINE 私訊','Telegram'].filter((x,i)=>S.channels[['line','telegram'][i]]).join('、')||'僅 Web console'}</span></div></div>
+  <div class="acts"><button class="btn no" data-rej="${q.id}">❌ 拒絕</button><button class="btn ok" data-ok="${q.id}">✅ 確認</button></div>
+  <div class="clock" data-exp="${q.exp}">${fmtLeft(q.exp-Date.now())}</div>
+  <div class="diff"><div><em>目前</em>${esc(q.before)}</div><span>→</span><div class="after"><em>確認後</em>${esc(q.after)}</div></div>
+  ${q.warn?`<div class="note">${esc(q.warn)}</div>`:''}</div>`).join('')||'<div class="empty">沒有等待確認的授權變更。</div>';
+ const p=S.pending.map(x=>`<div class="req">
+  <div><div class="t">${x.kind==='group'?'👥':'💬'} ${esc(x.name)} ${x.kind==='group'?(x.prev?'<span class="tag a">先前授權過</span>':'<span class="tag n">從未授權過的新群組</span>'):'<span class="tag n">私訊</span>'}</div>
+  <div class="meta"><span>${ago(x.when)}${x.kind==='group'?'邀請機器人':'傳來訊息'}</span>${x.members?`<span>${x.members} 位成員</span>`:''}<span class="id">${esc(x.id)}</span></div></div>
+  <div class="acts"><button class="btn" data-ign="${esc(x.id)}">忽略</button><button class="btn ok" data-app="${esc(x.id)}">核准</button></div>
+  ${x.prev?`<div class="diff"><div><em>上次離開</em>${esc(x.prev.left)}</div><span>→</span><div class="after"><em>核准後恢復</em>${esc(x.prev.mode)}・${esc(x.prev.mention)}</div></div>`:''}
+  ${x.inGroups?`<div class="note" style="border-color:var(--blue);background:color-mix(in srgb,var(--blue) 10%,transparent)">已在授權群組：${x.inGroups.map(esc).join('、')}。群組權限不會順帶開放私訊。</div>`:''}
+  </div>`).join('')||'<div class="empty">沒有新的來源在等待核准。</div>';
+ return `<div class="hd"><div><h2>待處理</h2><p>第一個按下的管道算數，其他管道的卡片會顯示「已處理」。</p></div>${chanPills()}</div>
+ <h3>授權變更待確認 <span class="n">${S.requests.length}</span></h3>${r}
+ <h3>新來源待審 <span class="n">${S.pending.length}</span></h3>${p}`;
+},
+chats(){
+ const q=filt.q.toLowerCase();
+ const rows=S.chats.filter(c=>!q||(c.name+c.id+c.note).toLowerCase().includes(q)).map((c,i)=>`<tr class="click" data-open="${S.chats.indexOf(c)}">
+  <td data-l="名稱"><span class="nm">${esc(c.name)}</span> ${c.env?'<span class="tag n" title="由 .env 授權">🔒 env</span>':''}<div class="id">${esc(c.id)}</div></td>
+  <td data-l="類型">${c.kind}</td><td data-l="誰能對話">${modeTag(c)}</td><td data-l="@ 規則">${mTag(c.mention)}</td>
+  <td data-l="備註">${esc(c.note)||'<span style="color:var(--mute)">—</span>'}</td></tr>`).join('');
+ const lf=S.left.map(l=>`<tr><td data-l="名稱"><span class="nm">${esc(l.name)}</span><div class="id">${esc(l.id)}</div></td><td data-l="離開日">${esc(l.left)}</td><td data-l="保留設定">${esc(l.mode)}</td><td data-l=""><button class="btn sm ok" data-re="${esc(l.id)}">重新核准</button></td></tr>`).join('');
+ return `<div class="hd"><div><h2>群組與聊天室</h2><p>點一列打開設定。成員、模式、@ 規則都在裡面。</p></div><button class="btn ok" data-add="chat">＋ 手動新增</button></div>
+ <div class="tools"><input id="q" placeholder="搜尋名稱、ID 或備註" value="${esc(filt.q)}"></div>
+ <div class="scroll"><table class="tbl stack"><thead><tr><th>名稱</th><th>類型</th><th>誰能對話</th><th>@ 規則</th><th>備註</th></tr></thead><tbody>${rows||'<tr><td colspan="5" class="empty">找不到符合的群組。</td></tr>'}</tbody></table></div>
+ <h3>機器人已離開 <span class="n">${S.left.length}</span></h3>
+ <p style="margin:-4px 0 8px;color:var(--mute);font-size:13px">被移出時保留了模式與成員名單，重新核准就恢復原設定（機器人要先被邀回群裡才會生效）。</p>
+ <div class="scroll"><table class="tbl stack"><thead><tr><th>名稱</th><th>離開日</th><th>保留設定</th><th></th></tr></thead><tbody>${lf||'<tr><td colspan="4" class="empty">沒有。</td></tr>'}</tbody></table></div>
+ ${drawer()}`;
+},
+dm(){
+ return `<div class="hd"><div><h2>私訊白名單</h2><p>名單上的人可以在 1:1 聊天室使用助理。管理員固定在名單上。</p></div><button class="btn ok" data-add="dm">＋ 新增使用者</button></div>
+ <div class="scroll"><table class="tbl stack"><thead><tr><th>名稱</th><th>LINE userId</th><th>備註</th><th></th></tr></thead><tbody>
+ ${S.dms.map((d,i)=>`<tr><td data-l="名稱"><span class="nm">${esc(d.name)}</span> ${d.admin?'<span class="tag g">管理員</span>':''}</td><td data-l="userId"><span class="id">${esc(d.id)}</span></td><td data-l="備註">${esc(d.note)||'—'}</td><td data-l="">${d.admin?'<span class="tag n">🔒 受保護</span>':`<button class="btn sm no" data-rmdm="${i}">移除</button>`}</td></tr>`).join('')}
+ </tbody></table></div>`;
+},
+ignored(){
+ return `<div class="hd"><div><h2>已忽略</h2><p>這些來源不會再通知你，被踢出再邀請也一樣。取消忽略後，下一則訊息會重新進入待審。</p></div></div>
+ ${S.ignored.length?`<div class="scroll"><table class="tbl stack"><thead><tr><th>名稱</th><th>類型</th><th>忽略於</th><th></th></tr></thead><tbody>${S.ignored.map((x,i)=>`<tr><td data-l="名稱"><span class="nm">${esc(x.name)}</span><div class="id">${esc(x.id)}</div></td><td data-l="類型">${x.kind}</td><td data-l="忽略於">${x.at}</td><td data-l=""><button class="btn sm" data-unign="${i}">取消忽略</button></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">沒有被忽略的來源。</div>'}`;
+},
+audit(){
+ const list=S.audit.filter(a=>Date.now()-a.t<7*24*H&&(filt.res==='all'||a.res===filt.res));
+ let d='';const items=list.map(a=>{const dd=day(a.t);const head=dd!==d?(d=dd,`<li class="day">${dd}</li>`):'';const[l,c]=RES[a.res];return head+`<li><time>${hm(a.t)}</time><div><b>${esc(a.what)}</b><div class="meta"><span>來源 ${esc(a.origin)}</span><span>${esc(a.ch)}</span></div></div><span class="tag ${c}">${l}</span></li>`}).join('');
+ const segs=[['all','全部'],['ok','已確認'],['no','已拒絕'],['exp','已過期'],['done','直接變更']];
+ return `<div class="hd"><div><h2>授權紀錄</h2><p>最近 7 天的所有授權變更，不論在哪個管道發生。更早的會自動清除。</p></div></div>
+ <div class="tools"><div class="seg" role="group" aria-label="篩選結果">${segs.map(([k,l])=>`<button data-res="${k}" aria-pressed="${filt.res===k}">${l}</button>`).join('')}</div></div>
+ <ul class="log">${items||'<li class="day">這段期間沒有紀錄。</li>'}</ul>`;
+},
+config(){
+ const ch=[['line','LINE 私訊','卡片推到管理員自己的 1:1 聊天室'],['telegram','Telegram','核准卡片與 /line 面板'],['discord','Discord','核准卡片']];
+ return `<div class="hd"><div><h2>設定</h2><p>改了立即生效，不用重啟 gateway（.env 的項目除外）。</p></div></div>
+ <div class="grid2">
+ <div class="panel"><h5>哪些平台可以操作 LINE 授權</h5><p>可以按確認／拒絕，也能用面板改名單。取消勾選後，那個平台的按鈕會回覆「目前沒有開放」。</p>
+  <label class="chk"><input type="checkbox" checked disabled> Web console <span class="tag n">一律開啟</span></label>
+  ${ch.map(([k,l,d])=>`<label class="chk"><input type="checkbox" data-ch="${k}" ${S.channels[k]?'checked':''}> ${l} <small style="color:var(--mute)">${d}</small></label>`).join('')}
+ </div>
+ <div class="panel"><h5>LINE 管理員</h5><p>能下群內指令、在 1:1 聊天室確認變更。至少要留一位。</p>
+  <div class="chips">${S.admins.map((a,i)=>`<span class="chip">${esc(a.name)} <span class="id">${esc(a.id)}</span><button aria-label="移除" data-rmadm="${i}" ${S.admins.length<2?'disabled title="至少要留一位管理員"':''}>✕</button></span>`).join('')}<button class="chip add" data-addadm>＋ 從私訊名單挑選</button></div>
+ </div>
+ <div class="panel"><h5>各平台卡片管理員</h5><p>收到核准卡片、能按按鈕的帳號。</p>
+  ${['telegram','discord'].map(p=>`<div class="field"><label>${p==='telegram'?'Telegram user id':'Discord user id'}</label><div class="chips">${S.cardAdmins[p].map(x=>`<span class="chip">${esc(x)}<button aria-label="移除">✕</button></span>`).join('')||'<span style="color:var(--mute);font-size:13px">尚未設定，卡片會送給通知對象本人</span>'}<button class="chip add">＋ 新增</button></div></div>`).join('')}
+ </div>
+ <div class="panel"><h5>對話行為</h5><p>群組沒有個別設定時用這裡的值。</p>
+  <label class="chk"><input type="checkbox" checked> 群組裡需要 @ 才回應</label>
+  <label class="chk"><input type="checkbox" checked> 旁聽未 @ 的訊息當作上下文</label>
+  <label class="chk"><input type="checkbox"> 允許所有人私訊（不建議）</label>
+  <div class="field"><label for="ret">媒體保留天數</label><input id="ret" type="number" value="3" min="1" style="max-width:120px"></div>
+ </div>
+ <div class="panel"><h5>由 .env 管理（唯讀）</h5><p>要改請編輯 .env 並重啟 gateway。</p>
+  <table class="tbl"><tbody><tr><td>LINE_ALLOWED_GROUPS</td><td style="text-align:right">1 個</td></tr><tr><td>LINE_ALLOWED_USERS</td><td style="text-align:right">0 個</td></tr><tr><td>LINE_ALLOW_ALL_USERS</td><td style="text-align:right">未設定</td></tr></tbody></table>
+ </div>
+ </div>`;
+}
+};
+function drawer(){
+ if(open==null)return'<div class="drawer" id="dr"></div>';
+ const c=S.chats[open];
+ const cand=c.seen.filter(s=>!c.members.includes(s));
+ return `<div class="drawer open" id="dr" role="dialog" aria-label="${esc(c.name)} 設定">
+ <div style="display:flex;justify-content:space-between;gap:8px"><div><h4>${esc(c.name)}</h4><div class="id">${esc(c.kind)}・${esc(c.id)}</div></div><button class="btn sm" data-close>關閉</button></div>
+ ${c.env?'<div class="note" style="margin-top:12px">這個群組由 .env 授權。可以設定成員與 @ 規則，但不能在這裡移除授權。</div>':''}
+ <h3>誰能對話</h3>
+ <div class="seg"><button data-mode="all" aria-pressed="${c.mode==='all'}">群裡所有人</button><button data-mode="members" aria-pressed="${c.mode==='members'}">只有指定成員</button></div>
+ ${c.mode==='members'?`<h3>指定成員 <span class="n">${c.members.length}（另加管理員）</span></h3>
+ <div class="chips">${c.members.map((m,i)=>`<span class="chip">${esc(m)}<button aria-label="移除 ${esc(m)}" data-rmm="${i}">✕</button></span>`).join('')||'<span style="color:var(--amb);font-size:13px">名單是空的，只有管理員能叫得動助理。</span>'}</div>
+ <h3>從看過的成員加入 <span class="n">加入或發言過的人</span></h3>
+ <div class="chips">${cand.map(m=>`<button class="chip add" data-addm="${esc(m)}">＋ ${esc(m)}</button>`).join('')||'<span style="color:var(--mute);font-size:13px">沒有其他看過的成員。</span>'}</div>`:'<p style="color:var(--mute);font-size:13px">切到「只有指定成員」時，先前的名單會保留。</p>'}
+ <h3>@ 規則</h3>
+ <select id="men" class="btn" style="width:100%">${['inherit','on','off'].map(k=>`<option value="${k}" ${c.mention===k?'selected':''}>${mTag(k)}</option>`).join('')}</select>
+ <h3>名稱與備註</h3>
+ <div class="field"><label for="nm">顯示名稱</label><input id="nm" value="${esc(c.name)}"></div>
+ <div class="field"><label for="nt">備註</label><textarea id="nt" rows="2">${esc(c.note)}</textarea></div>
+ <div style="display:flex;justify-content:space-between;gap:8px;margin-top:16px;flex-wrap:wrap"><button class="btn no" data-rmchat ${c.env?'disabled':''}>移除授權…</button><button class="btn ok" data-save>儲存</button></div>
+ </div>`;
+}
+function badges(){
+ const set=(id,n)=>{document.getElementById(id).textContent=n||'';document.getElementById(id).hidden=!n};
+ set('bInbox',S.requests.length+S.pending.length);set('bChats',S.chats.length);set('bDm',S.dms.length);set('bIgn',S.ignored.length);
+}
+function render(){
+ main.innerHTML=V[view]();
+ document.querySelectorAll('nav a').forEach(a=>{if(a.dataset.v===view)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
+ badges();
+ const q=document.getElementById('q');if(q)q.oninput=e=>{filt.q=e.target.value;const pos=e.target.selectionStart;render();const n=document.getElementById('q');n.focus();n.setSelectionRange(pos,pos)};
+}
+function route(){const h=location.hash.slice(1);view=V[h]?h:'inbox';open=null;render()}
+window.addEventListener('hashchange',route);
+main.addEventListener('change',e=>{
+ const t=e.target;
+ if(t.dataset.ch){const k=t.dataset.ch;S.channels[k]=t.checked;log(`可確認平台：${k} ${t.checked?'開啟':'關閉'}`,'Web console','直接變更','done');toast(`${k} ${t.checked?'已開放':'已關閉'}確認授權`);}
+ if(t.id==='men'&&open!=null){S.chats[open].mention=t.value;log(`${S.chats[open].name} @ 規則改為「${mTag(t.value)}」`,'Web console','直接變更','done');toast('已更新 @ 規則');render()}
+});
+main.addEventListener('click',e=>{
+ const b=e.target.closest('button,tr[data-open]');if(!b)return;const d=b.dataset;
+ if(d.ok||d.rej){const id=d.ok||d.rej,i=S.requests.findIndex(r=>r.id===id),r=S.requests[i];S.requests.splice(i,1);
+  if(d.ok&&r.scope==='group'&&r.where==='家族群'){const c=S.chats[0];c.mode='members';c.members=['阿姨','表哥']}
+  log(`${r.where}：${r.action}`,`${r.origin}（${r.by}）`,'Web console '+(d.ok?'確認':'拒絕'),d.ok?'ok':'no');toast(d.ok?'已確認並套用 #'+id:'已拒絕 #'+id);render();return}
+ if(d.app){const i=S.pending.findIndex(p=>p.id===d.app),p=S.pending.splice(i,1)[0];
+  if(p.kind==='dm')S.dms.push({id:p.id,name:p.name,note:''});else{S.chats.push({id:p.id,kind:'群組',name:p.name,mode:p.prev?'members':'all',members:p.prev?['Iris','小林','阿德']:[],seen:[],mention:p.prev?'on':'inherit',note:''});S.left=S.left.filter(l=>l.id!==p.id)}
+  log(`核准 ${p.name}${p.prev?'（恢復原設定）':''}`,'Web console','直接變更','done');toast('已核准 '+p.name);render();return}
+ if(d.ign){const i=S.pending.findIndex(p=>p.id===d.ign),p=S.pending.splice(i,1)[0];S.ignored.unshift({id:p.id,kind:p.kind==='dm'?'私訊':'群組',name:p.name,at:'今天'});log('忽略 '+p.name,'Web console','直接變更','done');
+  toast('已忽略 '+p.name,()=>{S.ignored.shift();S.pending.splice(i,0,p);S.audit.shift()});render();return}
+ if(d.unign){const x=S.ignored.splice(+d.unign,1)[0];log('取消忽略 '+x.name,'Web console','直接變更','done');toast('已取消忽略 '+x.name,()=>{S.ignored.splice(+d.unign,0,x);S.audit.shift()});render();return}
+ if(d.open!=null&&b.tagName==='TR'){open=+d.open;render();return}
+ if('close' in d){open=null;render();return}
+ if(d.mode&&open!=null){const c=S.chats[open];if(c.mode!==d.mode){c.mode=d.mode;log(`${c.name} 改成${d.mode==='all'?'全員':'指定成員'}模式`,'Web console','直接變更','done')}render();return}
+ if(d.rmm!=null&&open!=null){const c=S.chats[open],m=c.members.splice(+d.rmm,1)[0];log(`${c.name} 移除成員 ${m}`,'Web console','直接變更','done');toast('已移除 '+m,()=>{c.members.splice(+d.rmm,0,m);S.audit.shift()});render();return}
+ if(d.addm&&open!=null){const c=S.chats[open];c.members.push(d.addm);log(`${c.name} 加入成員 ${d.addm}`,'Web console','直接變更','done');render();return}
+ if('save' in d&&open!=null){const c=S.chats[open];c.name=document.getElementById('nm').value;c.note=document.getElementById('nt').value;log(`${c.name} 更新名稱／備註`,'Web console','直接變更','done');toast('已儲存');render();return}
+ if('rmchat' in d&&open!=null){if(b.dataset.arm!=='1'){b.dataset.arm='1';b.textContent='再按一次確認移除（模式與名單會清除）';return}const c=S.chats.splice(open,1)[0];open=null;log('移除授權 '+c.name,'Web console','直接變更','done');toast('已移除 '+c.name);render();return}
+ if(d.re){const l=S.left.find(x=>x.id===d.re);S.left=S.left.filter(x=>x.id!==d.re);S.pending=S.pending.filter(p=>p.id!==d.re);S.chats.push({id:l.id,kind:'群組',name:l.name,mode:l.mode==='全員'?'all':'members',members:l.mode==='全員'?[]:['Iris','小林','阿德'],seen:[],mention:'inherit',note:''});log(`重新核准 ${l.name}（恢復 ${l.mode}）`,'Web console','直接變更','done');toast('已重新核准 '+l.name);render();return}
+ if(d.rmdm!=null){const x=S.dms.splice(+d.rmdm,1)[0];log('私訊白名單移除 '+x.name,'Web console','直接變更','done');toast('已移除 '+x.name,()=>{S.dms.splice(+d.rmdm,0,x);S.audit.shift()});render();return}
+ if(d.rmadm!=null&&S.admins.length>1){S.admins.splice(+d.rmadm,1);render();return}
+ if('addadm' in d){const c=S.dms.find(x=>!x.admin&&!S.admins.some(a=>a.id===x.id));if(c){S.admins.push({id:c.id,name:c.name});c.admin=true;log('新增 LINE 管理員 '+c.name,'Web console','直接變更','done');toast('已新增管理員 '+c.name)}render();return}
+ if(d.res){filt.res=d.res;render();return}
+ if(d.add){toast(d.add==='dm'?'示意：輸入 userId，或從「看過的人」挑選，會自動查 LINE 顯示名稱':'示意：貼上 C… 或 R… ID，可先用「看過的群組」挑選');return}
+});
+setInterval(()=>document.querySelectorAll('[data-exp]').forEach(el=>el.textContent=fmtLeft(+el.dataset.exp-Date.now())),30e3);
+const DIFF=[
+ ['頁面結構','單頁由上往下排 6 個區塊（待確認、待審、已授權、設定、手動新增、紀錄）','左側導覽分 6 頁，待處理有徽章','否，純前端'],
+ ['待確認卡片','顯示描述文字與時間','加「目前 → 確認後」對照、倒數、來源標籤（群內指令／助理工具）、卡片送到哪些管道','少量：回傳 before/after 結構與已送達管道'],
+ ['新群組卡片','說明文字註明先前授權過或新群組','標籤＋預覽將恢復的模式、成員數、@ 規則','少量：pending 帶上保留的 meta'],
+ ['已授權清單與手動新增','兩個區塊重複列出同一份名單','合併成一張可搜尋的表＋「手動新增」按鈕','否'],
+ ['成員／編輯','列內展開兩個小面板','右側抽屜集中：模式、成員、看過的人、@ 規則、名稱備註','否'],
+ ['移除與忽略','直接執行，沒有復原','可逆動作給 5 秒復原；移除授權需再按一次','否（復原呼叫既有 API）'],
+ ['授權紀錄','只列群內指令與工具的申請，Dashboard／Telegram 面板的直接修改沒有紀錄','所有管道的所有變更，依結果篩選、按日分組','是：新增 audit 紀錄（state 檔保留 7 天）'],
+ ['LINE 管理員','清單編輯','只能從私訊名單挑選，剩一位時刪除鈕停用','否'],
+ ['設定的平台勾選','和其他設定混在同一張表','獨立放最前面，Web console 鎖定勾選；平台卡片管理員緊鄰','否'],
+ ['紀錄（對話記錄瀏覽）','在同一頁最下方','移出授權主控台，建議放回 Hermes 既有的 Sessions 頁或獨立分頁','否'],
+ ['語言','中英混用標題（Users／Groups、Refresh）','全中文介面','否']
+];
+document.getElementById('diffRows').innerHTML=DIFF.map(r=>`<tr>${r.map((c,i)=>`<td data-l="${['項目','現在','設計稿','需要改後端？'][i]}">${i===0?'<b>'+esc(c)+'</b>':esc(c)}</td>`).join('')}</tr>`).join('');
+route();
+}
+</script>
+</body>
+</html>

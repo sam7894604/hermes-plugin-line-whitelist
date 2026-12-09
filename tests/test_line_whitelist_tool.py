@@ -1,4 +1,4 @@
-"""Tests for tools/line_whitelist_tool.py (Phase 3 agent approval tool).
+"""Tests for the LINE override plugin's ``line_whitelist`` tool (fork-plugins/platforms/line/line_whitelist_tool.py).
 
 The Phase-1 WhitelistStore may not exist in this worktree, so we MOCK it
 entirely: the tool reaches the store only through ``_get_store()`` (deferred
@@ -11,11 +11,16 @@ import json
 
 import pytest
 
-from tools import line_whitelist_tool as lwt
+import importlib
+
+from tests.fork_plugins._plugin_loader import load_fork_plugin
+
+load_fork_plugin("platforms/line")
+lwt = importlib.import_module("hermes_plugins.platforms__line.line_whitelist_tool")
 
 
 class _WhitelistError(Exception):
-    """Stand-in for plugins.platforms.line.whitelist_store.WhitelistError."""
+    """Stand-in for the LINE override plugin's ``whitelist_store.WhitelistError``."""
 
 
 class FakeStore:
@@ -82,20 +87,39 @@ def _as_nonadmin(monkeypatch):
 # approve
 # --------------------------------------------------------------------------
 
-def test_admin_approve_calls_store_add_with_right_args(monkeypatch, store):
+def _real_store(line=None):
+    """A real WhitelistStore over an in-memory config (requests need the real queue)."""
+    cfg = {"platforms": {"line": {"admins": ["admin-user"], **(line or {})}}}
+
+    def writer(key, value):
+        cfg["platforms"]["line"][key] = value
+
+    return lwt_store_cls(loader=lambda: cfg, writer=writer)
+
+
+lwt_store_cls = importlib.import_module("hermes_plugins.platforms__line.whitelist_store").WhitelistStore
+authz = importlib.import_module("hermes_plugins.platforms__line.authz_requests")
+
+
+@pytest.fixture
+def real(monkeypatch):
+    s = _real_store()
+    monkeypatch.setattr(lwt, "_get_store", lambda: s)
+    monkeypatch.setattr(authz, "_main_loop", None)  # no gateway loop: the card goes to the web console only
+    return s
+
+
+def test_admin_approve_only_queues_a_confirmation(monkeypatch, real):
     _as_admin(monkeypatch)
-    out = json.loads(
-        lwt.line_whitelist("approve", scope="group", id="C123", note="team chat")
-    )
-    assert out["success"] is True
-    assert len(store.add_calls) == 1
-    call = store.add_calls[0]
-    assert call == {
-        "scope": "group",
-        "id": "C123",
-        "added_by": "admin-user",
-        "note": "team chat",
-    }
+    out = json.loads(lwt.line_whitelist("approve", scope="group", id="C123", note="team chat"))
+    assert out["success"] is True and out["status"] == "awaiting_confirmation"
+    assert "NOT applied" in out["message"]
+    assert real.is_allowed("group", "C123") is False  # nothing changed yet
+    [req] = real.list_requests()
+    assert (req["action"], req["scope"], req["chat_id"], req["note"], req["origin"]) == (
+        "add", "group", "C123", "team chat", "agent_tool")
+    done, text = authz.decide(real, req["id"], True, actor="U-admin", channel="web")
+    assert done and real.is_allowed("group", "C123")
 
 
 def test_nonadmin_approve_is_refused(monkeypatch, store):
@@ -106,41 +130,33 @@ def test_nonadmin_approve_is_refused(monkeypatch, store):
     assert store.add_calls == []  # store never touched
 
 
-def test_approve_scope_is_normalized(monkeypatch, store):
+def test_approve_scope_is_normalized(monkeypatch, real):
     _as_admin(monkeypatch)
     out = json.loads(lwt.line_whitelist("approve", scope="  GROUP ", id=" C9 "))
     assert out["success"] is True
-    assert store.add_calls[0]["scope"] == "group"
-    assert store.add_calls[0]["id"] == "C9"
+    assert (out["scope"], out["id"]) == ("group", "C9")
 
 
 # --------------------------------------------------------------------------
 # remove
 # --------------------------------------------------------------------------
 
-def test_admin_remove_admin_id_surfaces_error(monkeypatch, store):
+def test_admin_remove_admin_id_surfaces_error(monkeypatch, real):
     _as_admin(monkeypatch)
     out = json.loads(lwt.line_whitelist("remove", scope="dm", id="admin-user"))
     assert out.get("success") is False
-    assert "cannot remove an admin" in out["error"].lower()
+    assert "protected admin" in out["error"].lower()
+    assert real.list_requests() == []
 
 
-def test_admin_remove_existing_entry(monkeypatch):
+def test_admin_remove_only_queues(monkeypatch, real):
     _as_admin(monkeypatch)
-    s = FakeStore(entries=[{"scope": "group", "id": "C123"}])
-    monkeypatch.setattr(lwt, "_get_store", lambda: s)
+    real.add("group", "C123", added_by="t")
     out = json.loads(lwt.line_whitelist("remove", scope="group", id="C123"))
-    assert out["success"] is True
-    assert s.remove_calls == [{"scope": "group", "id": "C123"}]
-
-
-def test_remove_missing_entry_reports_not_found(monkeypatch):
-    _as_admin(monkeypatch)
-    s = FakeStore(entries=[])
-    monkeypatch.setattr(lwt, "_get_store", lambda: s)
-    out = json.loads(lwt.line_whitelist("remove", scope="group", id="nope"))
-    assert out.get("success") is False
-    assert "nope" in out["error"]
+    assert out["success"] is True and out["status"] == "awaiting_confirmation"
+    assert real.is_allowed("group", "C123") is True
+    done, _ = authz.decide(real, out["request_id"], False, actor="U-admin", channel="web")
+    assert done and real.is_allowed("group", "C123") is True  # rejected: still there
 
 
 def test_nonadmin_remove_is_refused(monkeypatch, store):
@@ -220,7 +236,7 @@ def test_missing_scope_handled(monkeypatch, store):
 # non-admin proposal flow (optional feature)
 # --------------------------------------------------------------------------
 
-def test_nonadmin_propose_stages_then_admin_approves(monkeypatch, store, tmp_path):
+def test_nonadmin_propose_stages_then_admin_approves(monkeypatch, real, tmp_path):
     # Redirect the pending dir into tmp so we don't touch the real HERMES_HOME.
     monkeypatch.setattr(lwt, "_pending_dir", lambda: tmp_path / "line_wl")
 
@@ -231,18 +247,16 @@ def test_nonadmin_propose_stages_then_admin_approves(monkeypatch, store, tmp_pat
     assert proposed["success"] is True
     assert proposed["staged"] is True
     pid = proposed["pending_id"]
-    assert store.add_calls == []  # not whitelisted yet
 
-    # Admin lists then approves.
+    # Admin lists then "approves" — which queues a confirmation card, not the change itself.
     _as_admin(monkeypatch)
     listed = json.loads(lwt.line_whitelist("list_pending"))
     assert listed["count"] == 1
     approved = json.loads(lwt.line_whitelist("approve_pending", pending_id=pid))
-    assert approved["success"] is True
-    assert store.add_calls == [
-        {"scope": "group", "id": "C777", "added_by": "admin-user", "note": "please add"}
-    ]
-    # Proposal consumed.
+    assert approved["success"] is True and approved["status"] == "awaiting_confirmation"
+    assert real.is_allowed("group", "C777") is False
+    assert real.list_requests()[0]["note"] == "please add"
+    # Proposal consumed (the confirmation request carries it now).
     assert json.loads(lwt.line_whitelist("list_pending"))["count"] == 0
 
 

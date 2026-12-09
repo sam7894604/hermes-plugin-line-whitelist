@@ -14,8 +14,11 @@ from typing import Any, Dict
 
 import pytest
 
-from plugins.platforms.line.whitelist_store import WhitelistError, WhitelistStore
-from plugins.platforms.line import whitelist_notify
+from tests.fork_plugins._plugin_loader import load_fork_plugin
+
+load_fork_plugin("platforms/line")
+from hermes_plugins.platforms__line.whitelist_store import WhitelistError, WhitelistStore  # noqa: E402
+from hermes_plugins.platforms__line import whitelist_notify  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -120,29 +123,29 @@ def test_is_notify_target_and_card_admin():
     # Cross-platform card admin: the unauthorized_notify recipient can act on
     # the decision card even though their platform id isn't a LINE admin id.
     store, _ = make_store(
-        {"admins": ["Uddf"], "unauthorized_notify": "telegram:521703862"}
+        {"admins": ["Uddf"], "unauthorized_notify": "telegram:123456789"}
     )
-    assert store.is_notify_target("telegram", "521703862") is True
+    assert store.is_notify_target("telegram", "123456789") is True
     assert store.is_notify_target("telegram", "999") is False
-    assert store.is_notify_target("discord", "521703862") is False  # wrong platform
+    assert store.is_notify_target("discord", "123456789") is False  # wrong platform
     # is_card_admin = LINE admin OR notify recipient on that platform
-    assert store.is_card_admin("telegram", "521703862") is True     # notify recipient
+    assert store.is_card_admin("telegram", "123456789") is True     # notify recipient
     assert store.is_card_admin("telegram", "Uddf") is True          # LINE admin
     assert store.is_card_admin("telegram", "Ustranger") is False
     # no notify target configured -> only LINE admins pass
     store2, _ = make_store({"admins": ["Uddf"]})
-    assert store2.is_notify_target("telegram", "521703862") is False
-    assert store2.is_card_admin("telegram", "521703862") is False
+    assert store2.is_notify_target("telegram", "123456789") is False
+    assert store2.is_card_admin("telegram", "123456789") is False
 
 
 def test_card_admins_table_and_is_card_admin():
     store, _ = make_store({
         "admins": ["Uddf"],
-        "card_admins": {"line": ["Uddf"], "telegram": ["521703862"], "discord": ["Dc1"]},
+        "card_admins": {"line": ["Uddf"], "telegram": ["123456789"], "discord": ["Dc1"]},
     })
-    assert store.card_admins()["telegram"] == ["521703862"]
+    assert store.card_admins()["telegram"] == ["123456789"]
     # in the per-platform table -> admin, even if not a LINE admin / notify target
-    assert store.is_card_admin("telegram", "521703862") is True
+    assert store.is_card_admin("telegram", "123456789") is True
     assert store.is_card_admin("discord", "Dc1") is True
     assert store.is_card_admin("telegram", "Uddf") is True   # LINE admin fallback
     assert store.is_card_admin("telegram", "stranger") is False
@@ -525,9 +528,7 @@ def test_notify_unauthorized_sends_once(monkeypatch):
     async def fake_send(platform, pconfig, chat_id, message, **kw):
         sent.append((chat_id, message))
 
-    import tools.send_message_tool as smt
-
-    monkeypatch.setattr(smt, "_send_to_platform", fake_send, raising=False)
+    monkeypatch.setattr(whitelist_notify, "_platform_sender", lambda: fake_send)
 
     cfg = FakeGatewayConfig("Uadmin_home")
 
@@ -539,6 +540,9 @@ def test_notify_unauthorized_sends_once(monkeypatch):
     assert ok is True
     assert len(sent) == 1
     assert sent[0][0] == "Uadmin_home"
+    # the home channel may be a group: it gets a notice without names or ids
+    assert sent[0][1] == whitelist_notify.HOME_NOTICE
+    assert "Team" not in sent[0][1] and "Cnew" not in sent[0][1]
 
     # second call is deduped -> no send
     ok2 = _run(
@@ -557,9 +561,7 @@ def test_notify_unauthorized_uses_explicit_override_target(monkeypatch):
     async def fake_send(platform, pconfig, chat_id, message, **kw):
         sent.append(chat_id)
 
-    import tools.send_message_tool as smt
-
-    monkeypatch.setattr(smt, "_send_to_platform", fake_send, raising=False)
+    monkeypatch.setattr(whitelist_notify, "_platform_sender", lambda: fake_send)
 
     ok = _run(
         whitelist_notify.notify_unauthorized(
@@ -570,18 +572,42 @@ def test_notify_unauthorized_uses_explicit_override_target(monkeypatch):
     assert sent == ["Uoverride"]
 
 
+def test_notify_unauthorized_explicit_target_gets_details(monkeypatch):
+    store, _ = make_store({"unauthorized_notify": "Uoverride"})
+    sent = []
+
+    async def fake_send(platform, pconfig, chat_id, message, **kw):
+        sent.append(message)
+
+    monkeypatch.setattr(whitelist_notify, "_platform_sender", lambda: fake_send)
+    _run(whitelist_notify.notify_unauthorized(
+        store, FakeGatewayConfig(), source_type="dm", source_id="Ustranger", display="Amy"))
+    assert len(sent) == 1 and "Amy" in sent[0] and "Ustranger" in sent[0]
+
+
+def test_notify_admins_text_home_channel_gets_no_details(monkeypatch):
+    store, _ = make_store({})
+    sent = []
+
+    async def fake_send(platform, pconfig, chat_id, message, **kw):
+        sent.append((chat_id, message))
+
+    monkeypatch.setattr(whitelist_notify, "_platform_sender", lambda: fake_send)
+    ok = _run(whitelist_notify.notify_admins_text(store, FakeGatewayConfig("Chome"), "機器人已離開群組 Secret"))
+    assert ok is True
+    assert sent == [("Chome", whitelist_notify.HOME_NOTICE)]
+
+
 def test_notify_unauthorized_cross_platform_target(monkeypatch):
-    # ``telegram:521703862`` must route via the Telegram platform to chat
-    # ``521703862`` — not send a LINE message to a literal "telegram:..." id.
-    store, _ = make_store({"unauthorized_notify": "telegram:521703862"})
+    # ``telegram:123456789`` must route via the Telegram platform to chat
+    # ``123456789`` — not send a LINE message to a literal "telegram:..." id.
+    store, _ = make_store({"unauthorized_notify": "telegram:123456789"})
     sent = []
 
     async def fake_send(platform, pconfig, chat_id, message, **kw):
         sent.append((getattr(platform, "value", str(platform)), chat_id))
 
-    import tools.send_message_tool as smt
-
-    monkeypatch.setattr(smt, "_send_to_platform", fake_send, raising=False)
+    monkeypatch.setattr(whitelist_notify, "_platform_sender", lambda: fake_send)
 
     ok = _run(
         whitelist_notify.notify_unauthorized(
@@ -592,7 +618,7 @@ def test_notify_unauthorized_cross_platform_target(monkeypatch):
     assert len(sent) == 1
     plat, chat = sent[0]
     assert "telegram" in str(plat).lower()
-    assert chat == "521703862"
+    assert chat == "123456789"
 
 
 def test_notify_unauthorized_swallows_send_errors(monkeypatch):
@@ -601,9 +627,7 @@ def test_notify_unauthorized_swallows_send_errors(monkeypatch):
     async def boom(*a, **k):
         raise RuntimeError("network down")
 
-    import tools.send_message_tool as smt
-
-    monkeypatch.setattr(smt, "_send_to_platform", boom, raising=False)
+    monkeypatch.setattr(whitelist_notify, "_platform_sender", lambda: boom)
 
     # must not raise, returns False
     ok = _run(
@@ -629,3 +653,57 @@ def test_notify_unauthorized_no_target_returns_false(monkeypatch):
         )
     )
     assert ok is False
+
+
+# ---------------------------------------------------------------------------
+# per-chat member mode
+# ---------------------------------------------------------------------------
+def test_member_mode_defaults_to_whole_chat():
+    store, _ = make_store({"whitelist": {"groups": ["Cg"]}})
+    assert store.chat_mode("group", "Cg") == "all"
+    assert store.member_may_talk("group", "Cg", "Uanyone") is True
+    assert store.member_may_talk("group", "Cg", None) is True  # LINE may omit userId
+
+
+def test_member_mode_restricts_to_listed_and_admins():
+    store, _ = make_store({"whitelist": {"groups": ["Cg"]}, "admins": ["Uboss"],
+                           "card_admins": {"line": ["Uhelper"]}})
+    assert store.add_chat_members("group", "Cg", ["Ua", "Ua", " Ub "], added_by="Uboss") == ["Ua", "Ub"]
+    assert store.chat_mode("group", "Cg") == "members"
+    assert store.member_may_talk("group", "Cg", "Ua") is True
+    assert store.member_may_talk("group", "Cg", "Uboss") is True
+    assert store.member_may_talk("group", "Cg", "Uhelper") is True
+    assert store.member_may_talk("group", "Cg", "Ux") is False
+    assert store.member_may_talk("group", "Cg", None) is False
+
+
+def test_emptied_member_list_never_falls_back_to_everyone():
+    store, _ = make_store({"whitelist": {"groups": ["Cg"]}})
+    store.add_chat_members("group", "Cg", ["Ua"])
+    assert store.remove_chat_members("group", "Cg", ["Ua"]) == []
+    assert store.chat_mode("group", "Cg") == "members"
+    assert store.member_may_talk("group", "Cg", "Ua") is False
+
+
+def test_open_chat_keeps_list_for_later():
+    store, _ = make_store({"whitelist": {"groups": ["Cg"]}})
+    store.add_chat_members("group", "Cg", ["Ua"])
+    store.open_chat("group", "Cg")
+    assert store.member_may_talk("group", "Cg", "Ux") is True
+    assert store.chat_members("group", "Cg") == ["Ua"]
+
+
+def test_remove_clears_member_mode_so_reapproval_starts_open():
+    store, _ = make_store({"whitelist": {"groups": ["Cg"]}})
+    store.add_chat_members("group", "Cg", ["Ua"])
+    assert store.remove("group", "Cg") is True
+    store.add("group", "Cg", added_by="card")
+    assert store.chat_mode("group", "Cg") == "all"
+    assert store.chat_members("group", "Cg") == []
+
+
+def test_member_mode_is_not_available_for_dm():
+    store, _ = make_store({})
+    with pytest.raises(WhitelistError):
+        store.add_chat_members("dm", "Ua", ["Ub"])
+    assert store.member_may_talk("dm", "Ua", "Ux") is True  # not a member-scoped chat

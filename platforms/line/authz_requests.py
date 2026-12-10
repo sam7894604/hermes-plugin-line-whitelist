@@ -22,6 +22,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -52,7 +53,19 @@ def set_main_loop(loop: asyncio.AbstractEventLoop) -> None:
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
+def _sync_line_env() -> None:
+    """Pick up ``.env`` edits to LINE_ALLOWED_* (see ``platforms/line/env_overlay.py``), if it is loaded."""
+    for name, mod in list(sys.modules.items()):
+        if name.endswith("env_overlay") and "line" in name and hasattr(mod, "sync"):
+            try:
+                mod.sync()
+            except Exception:
+                pass
+            return
+
+
 def env_ids(scope: str) -> List[str]:
+    _sync_line_env()
     return [p.strip() for p in (os.getenv(_ENV.get(scope, ""), "") or "").split(",") if p.strip()]
 
 

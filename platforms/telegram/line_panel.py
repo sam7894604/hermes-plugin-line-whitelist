@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import html
 import os
+import sys
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
@@ -54,7 +55,19 @@ class View:
 # ---------------------------------------------------------------------------
 # data helpers
 # ---------------------------------------------------------------------------
+def _sync_line_env() -> None:
+    """Pick up ``.env`` edits to LINE_ALLOWED_* (see ``platforms/line/env_overlay.py``), if it is loaded."""
+    for name, mod in list(sys.modules.items()):
+        if name.endswith("env_overlay") and "line" in name and hasattr(mod, "sync"):
+            try:
+                mod.sync()
+            except Exception:
+                pass
+            return
+
+
 def _env_ids(scope: str) -> List[str]:
+    _sync_line_env()
     return [p.strip() for p in (os.getenv(_ENV[scope], "") or "").split(",") if p.strip()]
 
 

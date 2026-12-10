@@ -70,7 +70,8 @@ Leave out `platforms/telegram` or `platforms/discord` from `plugins enable` if y
 
 1. **Turn off allow-all.** Make sure `LINE_ALLOW_ALL_USERS` is unset or `false`; otherwise every source is
    authorized and the whitelist does nothing. Ids already in `LINE_ALLOWED_USERS` / `LINE_ALLOWED_GROUPS` /
-   `LINE_ALLOWED_ROOMS` keep access.
+   `LINE_ALLOWED_ROOMS` keep access. Edits to those keys in `$HERMES_HOME/.env` take effect without a restart; the
+   web console shows such chats as managed in `.env` and cannot remove them.
 2. **Name at least one LINE admin** (a LINE `U…` user id) in `config.yaml`:
 
    ```yaml

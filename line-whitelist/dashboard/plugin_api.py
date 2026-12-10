@@ -121,6 +121,29 @@ def _authz_module():
     return mod
 
 
+def _sync_env() -> None:
+    """Re-read LINE_ALLOWED_* / LINE_ALLOW_ALL_USERS from ``$HERMES_HOME/.env`` if it changed, so the console
+    shows an edit on the next refresh instead of after a dashboard restart (``env_overlay`` beside the store)."""
+    try:
+        mod = sys.modules.get("hermes_fork_line_env_overlay")
+        if mod is None:
+            store_mod = _whitelist_store_module()
+            name = getattr(store_mod, "__name__", "")
+            if name.endswith(".whitelist_store"):
+                mod = sys.modules.get(name[: -len(".whitelist_store")] + ".env_overlay")
+        if mod is None:
+            path = Path(getattr(_whitelist_store_module(), "__file__", "")).with_name("env_overlay.py")
+            spec = importlib.util.spec_from_file_location("hermes_fork_line_env_overlay", path)
+            if spec is None or spec.loader is None:
+                return
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            sys.modules["hermes_fork_line_env_overlay"] = mod
+        mod.sync()
+    except Exception:
+        log.debug("line-whitelist: .env re-read failed", exc_info=True)
+
+
 def _get_store():
     """Return a :class:`WhitelistStore` instance, or raise 503 when the LINE plugin is absent."""
     try:
@@ -224,6 +247,7 @@ def _parse_env_ids(var_name: str) -> list[str]:
     Blank entries and surrounding whitespace are dropped; order is preserved
     and duplicates are de-duped (first occurrence wins).
     """
+    _sync_env()
     raw = os.getenv(var_name, "") or ""
     out: list[str] = []
     seen: set[str] = set()
@@ -961,6 +985,7 @@ def _env_view() -> dict:
     the comma-separated LINE_ALLOWED_* overlays are surfaced — never the raw ids,
     and never any *_TOKEN / *_SECRET / *_KEY value (none are read here at all).
     """
+    _sync_env()
     return {
         "LINE_ALLOW_ALL_USERS": os.getenv("LINE_ALLOW_ALL_USERS"),
         "LINE_ALLOWED_USERS_count": len(_parse_env_ids("LINE_ALLOWED_USERS")),

@@ -37,7 +37,7 @@ from gateway.platforms.event import MessageEvent, MessageType
 from gateway.platforms.helpers import convert_table_to_bullets
 from plugins.platforms.line import adapter as _base
 
-from . import authz_requests
+from . import authz_requests, env_overlay
 from .whitelist_store import WhitelistStore
 
 logger = logging.getLogger(__name__)
@@ -269,6 +269,10 @@ class LineAdapter(_base.LineAdapter):
     def __init__(self, config, **kwargs):
         super().__init__(config, **kwargs)
         extra = getattr(config, "extra", {}) or {}
+        # The env allowlists above are a start-up snapshot; ``_refresh_env_allowlists`` rebuilds them when
+        # ``$HERMES_HOME/.env`` changes, so editing LINE_ALLOWED_* there takes effect without a restart.
+        self._env_extra = extra
+        self._env_gen = env_overlay.generation
         # Hot-reload store backed by config.yaml (platforms.line.*). The static env allowlists stay as a
         # backward-compatible overlay: a source is authorized if it matches EITHER the env sets OR the live
         # store, so env-only deployments keep working while new entries hot-reload.
@@ -513,8 +517,31 @@ class LineAdapter(_base.LineAdapter):
     # Whitelist — authorization / observe / notify / naming
     # ------------------------------------------------------------------
 
+    def _refresh_env_allowlists(self) -> None:
+        """Rebuild ``allow_all`` / ``allowed_*`` if ``$HERMES_HOME/.env`` changed since they were built."""
+        try:
+            env_overlay.sync()
+        except Exception:
+            logger.debug("LINE: .env re-read failed", exc_info=True)
+            return
+        if self._env_gen == env_overlay.generation:
+            return
+        self._env_gen = env_overlay.generation
+        extra = self._env_extra
+
+        def allowlist(env: str, key: str) -> set:
+            return _base._csv_set(_base._get_scoped_secret(env, "")) | set(extra.get(key, []))
+
+        self.allow_all = _base._truthy_env("LINE_ALLOW_ALL_USERS", bool(extra.get("allow_all_users", False)))
+        self.allowed_users = allowlist("LINE_ALLOWED_USERS", "allowed_users")
+        self.allowed_groups = allowlist("LINE_ALLOWED_GROUPS", "allowed_groups")
+        self.allowed_rooms = allowlist("LINE_ALLOWED_ROOMS", "allowed_rooms")
+        logger.info("LINE: .env changed; env allowlists now %d users, %d groups, %d rooms",
+                    len(self.allowed_users), len(self.allowed_groups), len(self.allowed_rooms))
+
     def _source_authorized(self, source: Dict[str, Any]) -> bool:
         """Authorized if the source matches the static env allowlists OR the live config-backed store."""
+        self._refresh_env_allowlists()
         if _base._allowed_for_source(
                 source, allow_all=self.allow_all, user_ids=self.allowed_users, group_ids=self.allowed_groups,
                 room_ids=self.allowed_rooms):
@@ -577,6 +604,7 @@ class LineAdapter(_base.LineAdapter):
         """Validate an in-chat command and queue it for confirmation on an approval channel (only 名單 is
         answered at once). Nothing typed in a group changes who may talk until an admin taps ✅."""
         scope = chat_type  # "group" | "room" — the store's scope vocabulary
+        self._refresh_env_allowlists()
         env_listed = chat_id in (self.allowed_groups if scope == "group" else self.allowed_rooms)
         authorized = env_listed or store.is_allowed(scope, chat_id)
         if action == "status":
@@ -649,6 +677,7 @@ class LineAdapter(_base.LineAdapter):
         if chat_type not in {"group", "room"} or not chat_id or self._whitelist is None:
             return
         store = self._whitelist
+        self._refresh_env_allowlists()
         env_listed = chat_id in (self.allowed_groups if chat_type == "group" else self.allowed_rooms)
         try:
             name = str(store._chat_meta(chat_type, chat_id).get("name") or "")

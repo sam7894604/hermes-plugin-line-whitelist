@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import json
+import os
 import sys
 import time
 import types
@@ -266,3 +267,23 @@ async def test_broadcast_reaches_every_ticked_platform(tmp_path, monkeypatch):
     # LINE is unticked; Discord names nobody, so its home channel gets nothing
     assert reached == ["telegram"]
     assert calls == [("telegram", "42", "Cg")]
+
+
+def test_console_refresh_rereads_env_file(env, monkeypatch, tmp_path):
+    client, _ = env
+    overlay = importlib.import_module(_pkg.__name__ + ".env_overlay")
+    for k in overlay.KEYS:
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(overlay, "env_path", lambda: tmp_path / ".env")
+    monkeypatch.setattr(overlay, "_sig", None)
+    monkeypatch.setattr(overlay, "_seen_in_file", set())
+    monkeypatch.setitem(sys.modules, "hermes_fork_line_env_overlay", overlay)
+    env_file = tmp_path / ".env"
+    env_file.write_text("LINE_ALLOWED_USERS=Ua,Ub\n", encoding="utf-8")
+    users = lambda: [u["id"] for u in client.get(f"{API}/authorized").json()["users"] if u.get("source") == "env"]
+    assert users() == ["Ua", "Ub"]
+    env_file.write_text("LINE_ALLOWED_USERS=Ua\n", encoding="utf-8")
+    st = env_file.stat()
+    os.utime(env_file, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    assert users() == ["Ua"]
+    os.environ.pop("LINE_ALLOWED_USERS", None)

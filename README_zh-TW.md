@@ -40,7 +40,7 @@ hermes gateway restart
 
 ## 設定
 
-1. **關掉 allow-all**：`LINE_ALLOW_ALL_USERS` 不設或設為 `false`，否則所有人都算授權，白名單沒有作用。已寫在 `LINE_ALLOWED_*` 環境變數裡的 ID 仍然有效。
+1. **關掉 allow-all**：`LINE_ALLOW_ALL_USERS` 不設或設為 `false`，否則所有人都算授權，白名單沒有作用。已寫在 `LINE_ALLOWED_*` 環境變數裡的 ID 仍然有效。修改 `$HERMES_HOME/.env` 裡這幾個值不用重啟就會生效；這類群組在 Web console 顯示「在 .env 管理」，不能從 console 移除。
 2. **至少設定一位 LINE 管理員**（`config.yaml` 的 `platforms.line.admins`，LINE userId `U…`）。管理員永遠能對話、能用群內指令，並在和機器人的 1:1 聊天室收到確認卡片。其他設定之後可在 Web console 的「設定」修改。
 3. **其他平台的卡片管理員**（選用）：`platforms.line.card_admins.telegram`／`discord` 填使用者 ID；`unauthorized_notify` 可設成 `telegram:<chat id>`；`approval_channels` 決定哪些平台能確認。卡片只送給有指名的人；一個平台沒指名任何人，就不送卡片。
 4. **讓助理工具只在 LINE 出現**：把 `line_whitelist` 加進其他平台的 `known_plugin_toolsets.<平台>`，並保留在 `platform_toolsets.line`。非管理員和子代理的呼叫一律拒絕。

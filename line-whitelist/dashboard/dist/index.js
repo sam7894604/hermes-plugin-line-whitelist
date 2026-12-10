@@ -317,6 +317,22 @@
           onClick: function () { run(call(`/entry/${scope}/${encodeURIComponent(row.id)}`, "POST", { name: name, note: note }), "已儲存"); } }, "儲存")));
   }
 
+  // Two-step remove: the first click arms it, a second click within 4 s removes. Losing the mode and
+  // member list cannot be undone, so it does not get the 5-second undo toast.
+  function RemoveBtn(props) {
+    const [armed, setArmed] = useState(false);
+    useEffect(function () {
+      if (!armed) return undefined;
+      const t = setTimeout(function () { setArmed(false); }, 4000);
+      return function () { clearTimeout(t); };
+    }, [armed]);
+    return h(Btn, { small: true, tone: "no", disabled: props.busy, onClick: function () {
+      if (!armed) { setArmed(true); return; }
+      setArmed(false);
+      props.onConfirm();
+    } }, armed ? "確定移除？" : "移除");
+  }
+
   function AddForm(props) {
     const [id, setId] = useState("");
     const [note, setNote] = useState("");
@@ -358,7 +374,7 @@
       h("div", { className: "lw-tools" },
         h("input", { className: "lw-input lw-grow", placeholder: "搜尋名稱、ID 或備註", value: q, onChange: function (e) { setQ(e.target.value); } })),
       h("div", { className: "lw-scroll" }, h("table", { className: "lw-tbl lw-stack" },
-        h("thead", null, h("tr", null, ["名稱", "類型", "誰能對話", "@ 規則", "備註"].map(function (t) { return h("th", { key: t }, t); }))),
+        h("thead", null, h("tr", null, ["名稱", "類型", "誰能對話", "@ 規則", "備註", ""].map(function (t, i) { return h("th", { key: i }, t); }))),
         h("tbody", null, shown.length ? shown.map(function (r) {
           const key = r.scope + ":" + r.id;
           return h("tr", { key: key, className: cx("lw-click", openId === key && "lw-sel"), tabIndex: 0,
@@ -371,8 +387,14 @@
             h("td", { "data-l": "誰能對話" }, r.mode === "members"
               ? h(Tag, { tone: "a" }, "指定成員 " + (r.member_count || 0)) : h(Tag, { tone: "g" }, "全員")),
             h("td", { "data-l": "@ 規則" }, MENTION_WORD[mentionKey(r.requires_mention)]),
-            h("td", { "data-l": "備註" }, r.note || h("span", { className: "lw-muted" }, "—")));
-        }) : h("tr", null, h("td", { colSpan: 5 }, h(Empty, null, rows.length ? "找不到符合的群組。" : "還沒有授權任何群組或聊天室。")))))),
+            h("td", { "data-l": "備註" }, r.note || h("span", { className: "lw-muted" }, "—")),
+            h("td", { "data-l": "", onClick: function (e) { e.stopPropagation(); }, onKeyDown: function (e) { e.stopPropagation(); } },
+              r.source === "env" ? h("span", { className: "lw-muted", title: "要移除請從 .env 的 LINE_ALLOWED_GROUPS / LINE_ALLOWED_ROOMS 拿掉，存檔後按重新整理就生效" }, "在 .env 管理")
+                : h(RemoveBtn, { busy: props.busy, onConfirm: function () {
+                    return props.act(call(`/whitelist/${r.scope}/${encodeURIComponent(r.id)}`, "DELETE"), "已取消授權 " + (r.name || shortId(r.id)))
+                      .then(function (ok) { if (ok && openId === key) setOpenId(null); return ok; });
+                  } })));
+        }) : h("tr", null, h("td", { colSpan: 6 }, h(Empty, null, rows.length ? "找不到符合的群組。" : "還沒有授權任何群組或聊天室。")))))),
       h("h3", null, "機器人已離開 ", h("span", { className: "lw-n" }, d.left.length)),
       h("p", { className: "lw-muted" }, "機器人被移出時保留了模式與成員名單。重新核准會恢復原設定，機器人被邀回群裡後生效。"),
       d.left.length ? h("div", { className: "lw-scroll" }, h("table", { className: "lw-tbl lw-stack" },
@@ -538,7 +560,7 @@
     useEffect(function () { setNotify(s.unauthorized_notify || ""); }, [s.unauthorized_notify]);
     const env = d.env || {};
     return h("div", null,
-      h("div", { className: "lw-hd" }, h("div", null, h("h2", null, "設定"), h("p", null, "改了立即生效，不用重啟 gateway（.env 的項目除外）。"))),
+      h("div", { className: "lw-hd" }, h("div", null, h("h2", null, "設定"), h("p", null, "改了立即生效，不用重啟 gateway。"))),
       h("div", { className: "lw-grid2" },
         h("section", { className: "lw-panel" },
           h("h5", null, "哪些平台可以操作 LINE 授權"),
@@ -583,7 +605,7 @@
               h(Btn, { small: true, disabled: props.busy || notify === (s.unauthorized_notify || ""), onClick: function () { setSetting("unauthorized_notify", notify.trim() || null); } }, "儲存")))),
         h("section", { className: "lw-panel" },
           h("h5", null, "由 .env 管理（唯讀）"),
-          h("p", null, "要改請編輯 .env 並重啟 gateway。這裡只顯示數量，不顯示 ID 或 token。"),
+          h("p", null, "要改請編輯 .env；LINE_ALLOWED_* 存檔後按重新整理就生效，不用重啟。這裡只顯示數量，不顯示 ID 或 token。"),
           h("table", { className: "lw-tbl" }, h("tbody", null,
             [["LINE_ALLOWED_GROUPS", env.LINE_ALLOWED_GROUPS_count], ["LINE_ALLOWED_ROOMS", env.LINE_ALLOWED_ROOMS_count],
              ["LINE_ALLOWED_USERS", env.LINE_ALLOWED_USERS_count], ["LINE_ALLOW_ALL_USERS", env.LINE_ALLOW_ALL_USERS || "未設定"]].map(function (r) {

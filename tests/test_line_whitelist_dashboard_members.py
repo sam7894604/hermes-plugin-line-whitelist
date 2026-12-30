@@ -113,17 +113,43 @@ def test_approval_channels_setting(client, cfg):
     assert client.post(f"{API}/settings/approval_channels", json={"value": {"telegram": False}}).status_code == 200
     settings = client.get(f"{API}/settings").json()["settings"]
     assert settings["approval_channels"] == {"web": True, "line": True, "telegram": False, "discord": True}
+    # A partial value keeps the other switches (a dropped "off" would read as the default, on).
+    client.post(f"{API}/settings/approval_channels", json={"value": {"line": True}})
+    assert client.get(f"{API}/settings").json()["settings"]["approval_channels"]["telegram"] is False
     assert client.post(f"{API}/settings/approval_channels", json={"value": "no"}).status_code == 400
 
 
 def test_line_admins_editable_but_never_empty(client, cfg):
     assert client.get(f"{API}/admins").json()["admins"] == ["Uboss"]
     assert client.get(f"{API}/settings").json()["admins"] == ["Uboss"]
-    assert client.post(f"{API}/admins", json={"ids": ["Uboss", " Unew ", "Unew"]}).json()["admins"] == ["Uboss", "Unew"]
-    assert cfg["platforms"]["line"]["admins"] == ["Uboss", "Unew"]
-    assert client.post(f"{API}/admins", json={"ids": []}).status_code == 400
-    assert client.post(f"{API}/admins", json={"ids": ["Cgroup"]}).status_code == 400
-    assert cfg["platforms"]["line"]["admins"] == ["Uboss", "Unew"]
+    assert client.post(f"{API}/admins/Unew").json()["admins"] == ["Uboss", "Unew"]
+    assert client.post(f"{API}/admins/Unew").json()["admins"] == ["Uboss", "Unew"]  # idempotent
+    assert client.post(f"{API}/admins/Cgroup").status_code == 400
+    assert client.delete(f"{API}/admins/Unknown").json()["admins"] == ["Uboss", "Unew"]
+    assert client.delete(f"{API}/admins/Uboss").json()["admins"] == ["Unew"]
+    assert client.delete(f"{API}/admins/Unew").status_code == 400  # never the last one
+    assert cfg["platforms"]["line"]["admins"] == ["Unew"]
+    # No whole-list replace: a page holding an empty list has nothing to overwrite with.
+    assert client.post(f"{API}/admins", json={"ids": ["Uonly"]}).status_code == 405
+
+
+def test_card_admins_change_one_at_a_time(client, cfg):
+    cfg["platforms"]["line"]["card_admins"] = {"telegram": ["1", "2"], "discord": ["9"]}
+    assert client.post(f"{API}/card-admins/telegram/3").json()["ids"] == ["1", "2", "3"]
+    assert client.delete(f"{API}/card-admins/telegram/1").json()["ids"] == ["2", "3"]
+    assert cfg["platforms"]["line"]["card_admins"] == {"telegram": ["2", "3"], "discord": ["9"]}
+
+
+def test_unreadable_config_is_an_error_not_an_empty_list(client, monkeypatch):
+    def broken():
+        raise OSError("boom")
+
+    store = RealStore(loader=broken, writer=lambda k, v: pytest.fail("wrote over an unreadable config"))
+    monkeypatch.setattr(sys.modules["hermes_plugins.platforms__line.whitelist_store"], "WhitelistStore", lambda: store)
+    for path in ("settings", "authorized", "admins", "pending"):
+        res = client.get(f"{API}/{path}")
+        assert res.status_code == 503 and "config.yaml" in res.json()["detail"], path
+    assert client.post(f"{API}/admins/Unew").status_code == 503
 
 
 def test_entry_name_note_and_mention_override(client, cfg):

@@ -707,3 +707,66 @@ def test_member_mode_is_not_available_for_dm():
     with pytest.raises(WhitelistError):
         store.add_chat_members("dm", "Ua", ["Ub"])
     assert store.member_may_talk("dm", "Ua", "Ux") is True  # not a member-scoped chat
+
+
+# ---------------------------------------------------------------------------
+# unreadable config: reads stay empty, writes are refused
+# ---------------------------------------------------------------------------
+def test_failed_read_is_never_written_back():
+    _, backend = make_store({"admins": ["U1", "U2"], "whitelist": {"users": ["U1"]}})
+    before = copy.deepcopy(backend.config)
+
+    def broken():
+        raise OSError("boom")
+
+    store = WhitelistStore(loader=broken, writer=backend.writer)
+    assert store.admins() == [] and store.config_problem()
+    for change in (lambda: store.add_admin("U3"), lambda: store.add("dm", "U3", added_by="t"),
+                   lambda: store.add_card_admin("telegram", "1"), lambda: store.set_setting("retention_days", 5)):
+        with pytest.raises(WhitelistError):
+            change()
+    assert backend.config == before
+
+
+def test_config_file_problem(tmp_path):
+    from hermes_plugins.platforms__line.whitelist_store import _config_file_problem
+
+    path = tmp_path / "config.yaml"
+    assert _config_file_problem(path) == ""  # a fresh install has none
+    path.write_text("platforms: {line: {admins: [U1]}}\n", encoding="utf-8")
+    assert _config_file_problem(path) == ""
+    path.write_text("platforms: {line: {admins: [U1]\n", encoding="utf-8")
+    assert _config_file_problem(path)
+    path.write_text("- just a list\n", encoding="utf-8")
+    assert _config_file_problem(path)
+    path.write_text("platforms: {}\n", encoding="utf-8")
+    assert _config_file_problem(path) == ""
+
+
+@pytest.mark.parametrize("present", ["hermes_yaml", "yaml", None])
+def test_config_check_works_with_whichever_yaml_module_hermes_ships(tmp_path, monkeypatch, present):
+    # The live Hermes environment has hermes_yaml and no PyYAML; importing yaml there took the console down.
+    import json
+    import sys
+    import types
+
+    from hermes_plugins.platforms__line.whitelist_store import _config_file_problem
+
+    for name in ("hermes_yaml", "yaml"):  # a None entry makes the import raise ModuleNotFoundError
+        monkeypatch.setitem(sys.modules, name, types.SimpleNamespace(safe_load=json.loads) if name == present else None)
+    good, bad = tmp_path / "good.yaml", tmp_path / "bad.yaml"
+    good.write_text('{"platforms": {}}', encoding="utf-8")
+    bad.write_text('{"platforms": ', encoding="utf-8")
+    assert _config_file_problem(good) == ""
+    assert bool(_config_file_problem(bad)) is (present is not None)
+
+
+def test_admin_add_remove_one_at_a_time():
+    store, backend = make_store({"admins": ["U1"], "card_admins": {"telegram": ["1"], "discord": ["9"]}})
+    assert store.add_admin("U2") == ["U1", "U2"] and store.add_admin("U2") == ["U1", "U2"]
+    assert store.remove_admin("U1") == ["U2"]
+    with pytest.raises(WhitelistError):
+        store.remove_admin("U2")
+    assert store.add_card_admin("telegram", "2") == ["1", "2"]
+    assert store.remove_card_admin("telegram", "1") == ["2"]
+    assert backend.config["platforms"]["line"]["card_admins"] == {"telegram": ["2"], "discord": ["9"]}

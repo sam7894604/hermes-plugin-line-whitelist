@@ -17,6 +17,9 @@ Design invariants
 * **Defensive defaults.** Missing config keys degrade to empty structures,
   never raise. Only explicit contract violations (admin no-delete, bad scope)
   raise :class:`WhitelistError`.
+* **No write on top of an unreadable config.** Every mutation is a read-modify-write
+  of a whole list, so a config that could not be read (seen as empty) must never be
+  written back: ``_write_field`` raises :class:`WhitelistError` instead.
 
 Config schema lives under ``platforms.line`` — see the subsystem spec.
 """
@@ -27,6 +30,7 @@ import contextlib
 import contextvars
 import copy
 import functools
+import importlib
 import json
 import logging
 import os
@@ -65,6 +69,54 @@ _SCOPE_TO_METAKEY: Dict[str, str] = {
 # ``source_type`` field (e.g. a legacy ``unauthorized_seen`` row written before
 # the pending-queue feature): U… = user/DM, C… = group, R… = room.
 _ID_PREFIX_TO_SCOPE: Dict[str, str] = {"U": "dm", "C": "group", "R": "room"}
+
+
+_CONFIG_UNREADABLE = "讀不到 Hermes 的 config.yaml（檔案損壞或無法開啟）"
+_CONFIG_FILE_CHECK: Dict[str, tuple] = {}  # path -> ((mtime_ns, size), problem)
+
+
+def _yaml_module():
+    """The YAML module this Hermes ships: ``hermes_yaml`` (its environment has no PyYAML), or PyYAML on an older
+    one. ``None`` when neither imports."""
+    for name in ("hermes_yaml", "yaml"):
+        try:
+            return importlib.import_module(name)
+        except ImportError:
+            continue
+    return None
+
+
+def _config_file_problem(path: Path) -> str:
+    """``_CONFIG_UNREADABLE`` when ``path`` exists but cannot be read as a YAML mapping, else ``""``.
+    Hermes' own ``load_config`` hides this by serving defaults or the last good copy."""
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        return _CONFIG_UNREADABLE
+    sig = (st.st_mtime_ns, st.st_size)
+    cached = _CONFIG_FILE_CHECK.get(str(path))
+    if cached is not None and cached[0] == sig:
+        return cached[1]
+    yaml = _yaml_module()
+    if yaml is None:  # cannot check: an extra guard must not take the console and every write down with it
+        logger.warning("LINE whitelist: no YAML module to check %s with; skipping the check", path)
+        return ""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return _CONFIG_UNREADABLE  # may be transient: not cached
+    except ValueError:  # not UTF-8
+        text = None
+    try:
+        data = yaml.safe_load(text) if text is not None else False
+    except Exception:  # the error types differ between the YAML modules; any of them means it does not parse
+        problem = _CONFIG_UNREADABLE
+    else:
+        problem = "" if data is None or isinstance(data, dict) else _CONFIG_UNREADABLE
+    _CONFIG_FILE_CHECK[str(path)] = (sig, problem)
+    return problem
 
 
 def _infer_scope_from_id(source_id: str) -> str:
@@ -230,6 +282,7 @@ class WhitelistStore:
         if state is None:
             state = ConfigState(self) if (loader is not None or writer is not None) else FileState()
         self._state = state
+        self._load_failed = False  # the latest config read raised (and was served as empty)
 
     # ------------------------------------------------------------------
     # config access
@@ -243,8 +296,24 @@ class WhitelistStore:
         try:
             cfg = loader() or {}
         except Exception:
+            self._load_failed = True
             return {}
+        self._load_failed = False
         return cfg if isinstance(cfg, dict) else {}
+
+    def config_problem(self) -> str:
+        """Why the config cannot be trusted right now, or ``""`` when it reads fine.
+
+        Reads degrade to empty (or, inside Hermes, to its defaults / last good copy), which is right for the
+        gate but indistinguishable from "nothing configured". Callers that show or rewrite the lists ask here."""
+        if self._loader is not None:
+            self._load()
+            return _CONFIG_UNREADABLE if self._load_failed else ""
+        try:
+            from hermes_cli.config import get_config_path
+        except ImportError:
+            return ""
+        return _config_file_problem(Path(get_config_path()))
 
     def _line_config(self) -> Dict[str, Any]:
         cfg = self._load()
@@ -255,6 +324,9 @@ class WhitelistStore:
         return line if isinstance(line, dict) else {}
 
     def _write_field(self, field_key: str, value: Any) -> None:
+        # ``_load_failed`` first: ``value`` was built from that read, even if the config is readable again.
+        if self._load_failed or self.config_problem():
+            raise WhitelistError(_CONFIG_UNREADABLE + "，為了不蓋掉原本的名單，這次沒有寫入")
         writer = self._writer
         if writer is None:
             from hermes_cli.config import write_platform_config_field
@@ -291,7 +363,10 @@ class WhitelistStore:
         """Locked read-modify-write of one state key; the first write migrates the legacy config copy."""
         result = self._state.update(key, mutate, seed=lambda: self._legacy_state(key))
         if not isinstance(self._state, ConfigState):
-            self._retire_legacy(key)
+            try:
+                self._retire_legacy(key)
+            except WhitelistError as exc:  # the state itself is saved; the legacy copy goes on a later write
+                logger.warning("LINE whitelist: legacy %s left in the config: %s", key, exc)
         return result
 
     def _retire_legacy(self, key: str) -> None:
@@ -402,6 +477,17 @@ class WhitelistStore:
         self._write_field("admins", clean)
         return clean
 
+    def add_admin(self, user_id: str) -> list:
+        """Add one LINE admin to the list as it is now; returns the new list. Idempotent."""
+        return self.set_admins(self.admins() + [user_id])
+
+    def remove_admin(self, user_id: str) -> list:
+        """Remove one LINE admin (idempotent); refuses to remove the last one."""
+        current = self.admins()
+        if user_id not in current:
+            return current
+        return self.set_admins([a for a in current if a != user_id])
+
     def card_admins(self) -> Dict[str, list]:
         """Per-platform admin id lists for interactive-card authorization.
 
@@ -417,6 +503,25 @@ class WhitelistStore:
         table = self.card_admins()
         table[str(platform)] = [str(i).strip() for i in (ids or []) if str(i).strip()]
         self._write_field("card_admins", table)
+
+    def add_card_admin(self, platform: str, user_id: str) -> list:
+        """Add one card admin on ``platform``; returns that platform's new list. Idempotent."""
+        user_id = str(user_id).strip()
+        if not user_id:
+            raise WhitelistError("empty card admin id")
+        current = [str(i) for i in self.card_admins().get(str(platform), [])]
+        if user_id not in current:
+            current.append(user_id)
+            self.set_card_admins(platform, current)
+        return current
+
+    def remove_card_admin(self, platform: str, user_id: str) -> list:
+        """Remove one card admin on ``platform``; returns that platform's new list. Idempotent."""
+        current = [str(i) for i in self.card_admins().get(str(platform), [])]
+        kept = [i for i in current if i != str(user_id)]
+        if kept != current:
+            self.set_card_admins(platform, kept)
+        return kept
 
     def is_card_admin(self, platform: str, caller_id: str) -> bool:
         """Admin check for interactive-card callbacks.
@@ -553,9 +658,13 @@ class WhitelistStore:
 
         Raises :class:`WhitelistError` for a key not in the editable allowlist
         (so the endpoint can't be used to write arbitrary config paths).
+        ``approval_channels`` is merged: a platform missing from ``value`` keeps its switch (a dropped key
+        would otherwise fall back to its default, on).
         """
         if key not in self._EDITABLE_SETTINGS:
             raise WhitelistError(f"setting not editable: {key!r}")
+        if key == "approval_channels" and isinstance(value, dict):
+            value = {**self._as_dict(self._line_config().get(key)), **value}
         self._write_field(key, value)
 
     def list(self, scope: Optional[str] = None) -> dict:

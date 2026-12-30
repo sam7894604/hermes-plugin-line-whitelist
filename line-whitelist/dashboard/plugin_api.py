@@ -145,7 +145,8 @@ def _sync_env() -> None:
 
 
 def _get_store():
-    """Return a :class:`WhitelistStore` instance, or raise 503 when the LINE plugin is absent."""
+    """Return a :class:`WhitelistStore` instance, or raise 503 when the LINE plugin is absent or the config
+    is unreadable (the store would answer with empty lists, which the console must not show as real)."""
     try:
         WhitelistStore = _whitelist_store_module().WhitelistStore
     except Exception as exc:
@@ -156,7 +157,12 @@ def _get_store():
                 f"(platforms/line override plugin not installed: {exc})"
             ),
         )
-    return WhitelistStore()
+    store = WhitelistStore()
+    problem = getattr(store, "config_problem", None)
+    detail = problem() if callable(problem) else ""
+    if detail:
+        raise HTTPException(status_code=503, detail=detail)
+    return store
 
 
 def _as_web(fn):
@@ -897,10 +903,6 @@ def update_entry(scope: str, id: str, payload: EntryBody):
     return {"ok": True, "scope": scope, "id": id}
 
 
-class AdminsBody(BaseModel):
-    ids: list = []
-
-
 @router.get("/admins")
 def get_admins():
     """LINE admins (``platforms.line.admins``)."""
@@ -909,20 +911,33 @@ def get_admins():
     return {"admins": list(getter() if getter else [])}
 
 
-@router.post("/admins")
-@_as_web
-def set_admins(payload: AdminsBody):
-    """Replace the LINE admin list (LINE userIds; at least one). 400 on a bad id or an empty list."""
-    store = _get_store()
+# Admins change one at a time, never as a whole list: a page holding a stale or empty list cannot wipe it.
+
+def _admin_change(change) -> list:
+    """Run one admin mutation; a store refusal (bad id, last admin, unreadable config) is a 400."""
     WhitelistError = _whitelist_error_cls()
     try:
-        ids = store.set_admins(payload.ids or [])
+        return change()
     except Exception as exc:
-        if WhitelistError is not None and isinstance(exc, WhitelistError):
-            raise HTTPException(status_code=400, detail=str(exc))
-        log.warning("set_admins failed: %s", exc)
+        if not (WhitelistError is not None and isinstance(exc, WhitelistError)):
+            log.warning("admin change failed: %s", exc)
         raise HTTPException(status_code=400, detail=str(exc))
-    return {"ok": True, "admins": ids}
+
+
+@router.post("/admins/{id}")
+@_as_web
+def add_admin(id: str):
+    """Add one LINE admin (LINE userId). Idempotent; returns the resulting list."""
+    store = _get_store()
+    return {"ok": True, "admins": _admin_change(lambda: store.add_admin(id))}
+
+
+@router.delete("/admins/{id}")
+@_as_web
+def remove_admin(id: str):
+    """Remove one LINE admin. Idempotent; 400 when it is the last one."""
+    store = _get_store()
+    return {"ok": True, "admins": _admin_change(lambda: store.remove_admin(id))}
 
 
 # ---------------------------------------------------------------------------
@@ -932,7 +947,7 @@ def set_admins(payload: AdminsBody):
 # Same lazy store import + auth as the rest. Three surfaces:
 #   GET  /settings              → settings + card_admins + env(counts) + schema
 #   POST /settings/{key}        → store.set_setting(key, value)   (409 if non-editable)
-#   POST /card-admins/{platform}→ store.set_card_admins(platform, ids)
+#   POST|DELETE /card-admins/{platform}/{id} → store.add_card_admin / remove_card_admin
 #
 # SECURITY: the env view NEVER reads or returns any *_TOKEN / *_SECRET / *_KEY.
 # For LINE_ALLOWED_* we surface only the COUNT of comma-separated ids, never the
@@ -1124,34 +1139,27 @@ def set_setting(key: str, payload: SetSettingBody):
     return {"ok": True, "key": key, "value": value}
 
 
-class SetCardAdminsBody(BaseModel):
-    ids: list = []
-
-
-@router.post("/card-admins/{platform}")
-@_as_web
-def set_card_admins(platform: str, payload: SetCardAdminsBody):
-    """Replace a platform's card-admin id list.
-
-    ``platform`` must be one of line|telegram|discord (else 400). The id list is
-    passed to ``store.set_card_admins``; the store normalises/strips.
-    """
+def _check_card_platform(platform: str) -> None:
     if platform not in _CARD_ADMIN_PLATFORMS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"platform must be one of {_CARD_ADMIN_PLATFORMS}",
-        )
-    ids = [str(i).strip() for i in (payload.ids or []) if str(i).strip()]
+        raise HTTPException(status_code=400, detail=f"platform must be one of {_CARD_ADMIN_PLATFORMS}")
+
+
+@router.post("/card-admins/{platform}/{id}")
+@_as_web
+def add_card_admin(platform: str, id: str):
+    """Add one card admin on ``platform`` (line|telegram|discord, else 400). Idempotent."""
+    _check_card_platform(platform)
     store = _get_store()
-    WhitelistError = _whitelist_error_cls()
-    try:
-        store.set_card_admins(platform, ids)
-    except Exception as exc:
-        if WhitelistError is not None and isinstance(exc, WhitelistError):
-            raise HTTPException(status_code=409, detail=str(exc))
-        log.warning("set_card_admins %s failed: %s", platform, exc)
-        raise HTTPException(status_code=400, detail=str(exc))
-    return {"ok": True, "platform": platform, "ids": ids}
+    return {"ok": True, "platform": platform, "ids": _admin_change(lambda: store.add_card_admin(platform, id))}
+
+
+@router.delete("/card-admins/{platform}/{id}")
+@_as_web
+def remove_card_admin(platform: str, id: str):
+    """Remove one card admin on ``platform``. Idempotent."""
+    _check_card_platform(platform)
+    store = _get_store()
+    return {"ok": True, "platform": platform, "ids": _admin_change(lambda: store.remove_card_admin(platform, id))}
 
 
 # ---------------------------------------------------------------------------

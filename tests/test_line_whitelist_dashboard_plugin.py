@@ -73,7 +73,7 @@ class _FakeStore:
     }
     _card_admins = {"line": ["Uadmin"], "telegram": ["123456789"], "discord": []}
     set_setting_calls = []
-    set_card_admins_calls = []
+    card_admin_calls = []
 
     @classmethod
     def reset(cls):
@@ -97,7 +97,7 @@ class _FakeStore:
         }
         cls._card_admins = {"line": ["Uadmin"], "telegram": ["123456789"], "discord": []}
         cls.set_setting_calls = []
-        cls.set_card_admins_calls = []
+        cls.card_admin_calls = []
 
     # --- settings + card admins -----------------------------------------
     # Only these keys are editable; anything else raises (like the real store).
@@ -118,9 +118,10 @@ class _FakeStore:
     def card_admins(self):
         return {k: list(v) for k, v in self._card_admins.items()}
 
-    def set_card_admins(self, platform, ids):
-        type(self).set_card_admins_calls.append((platform, list(ids)))
-        type(self)._card_admins[str(platform)] = list(ids)
+    def add_card_admin(self, platform, user_id):
+        type(self).card_admin_calls.append(("add", platform, user_id))
+        type(self)._card_admins[platform] = self._card_admins[platform] + [user_id]
+        return list(self._card_admins[platform])
 
     # --- pending queue ---------------------------------------------------
     def list_pending(self):
@@ -530,19 +531,16 @@ def test_set_setting_non_editable_is_409(client):
     assert r.status_code == 409
 
 
-def test_set_card_admins(client):
-    r = client.post(f"{API}/card-admins/telegram", json={"ids": ["111", " 222 ", ""]})
+def test_add_card_admin(client):
+    r = client.post(f"{API}/card-admins/telegram/111")
     assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["ok"] is True
-    assert body["platform"] == "telegram"
-    assert body["ids"] == ["111", "222"]  # trimmed + blanks dropped
-    assert ("telegram", ["111", "222"]) in _FakeStore.set_card_admins_calls
+    assert r.json() == {"ok": True, "platform": "telegram", "ids": ["123456789", "111"]}
+    assert ("add", "telegram", "111") in _FakeStore.card_admin_calls
 
 
-def test_set_card_admins_unknown_platform_is_400(client):
-    r = client.post(f"{API}/card-admins/slack", json={"ids": ["1"]})
-    assert r.status_code == 400
+def test_card_admin_unknown_platform_is_400(client):
+    assert client.post(f"{API}/card-admins/slack/1").status_code == 400
+    assert client.delete(f"{API}/card-admins/slack/1").status_code == 400
 
 
 # ---------------------------------------------------------------------------
